@@ -126,7 +126,10 @@ pub fn run() {
             }
         }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_opener::init());
+    builder
         .setup(|app| {
             use tauri::Manager;
             let local_data = app.path().local_data_dir()?;

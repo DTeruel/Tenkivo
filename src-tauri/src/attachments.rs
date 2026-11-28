@@ -417,8 +417,18 @@ fn web_url(url: &str) -> Result<reqwest::Url, String> {
     Ok(parsed)
 }
 #[tauri::command]
-pub fn open_web(url: String) -> Result<(), String> {
-    system_open(Path::new(web_url(&url)?.as_str()))
+pub fn open_web(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let url = web_url(&url)?;
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_url(url.as_str(), None::<&str>).map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        system_open(Path::new(url.as_str()))
+    }
 }
 #[tauri::command]
 pub async fn web_preview(url: String) -> Result<(String, String), String> {
