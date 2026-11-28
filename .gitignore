@@ -1,7 +1,8 @@
 node_modules/
 dist/
 target/
-src-tauri/gen/
+src-tauri/gen/*
+!src-tauri/gen/android/
 .svelte-kit/
 
 # Local build metadata and package manager logs

@@ -196,7 +196,9 @@ pub async fn export_pdf(webview: tauri::WebviewWindow, destination: String) -> R
         .await
         .map_err(|e| e.to_string())?
     }
-    #[cfg(not(windows))]
+    #[cfg(mobile)]
+    { let _ = (webview, destination); Err("PDF export is unavailable on mobile.".into()) }
+    #[cfg(all(desktop, not(windows)))]
     {
         let _ = destination;
         webview.print().map_err(|e| e.to_string())
