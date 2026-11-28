@@ -246,16 +246,21 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .background-trigger { display:flex; align-items:center; gap:7px; padding:6px 8px; width:100%; font-size:13px; }
 .background-trigger::after { content:'›'; margin-left:auto; }
 .background-sample { width:14px; height:14px; border:1px solid var(--line); border-radius:3px; background:var(--swatch); }
-.background-options { inset:auto; margin:0; width:190px; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); box-shadow:0 8px 24px #0003; }
+.background-options { inset:auto; margin:0; width:min(210px,calc(100vw - 16px)); padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); box-shadow:0 8px 24px #0003; }
 .background-options:popover-open { display:grid; gap:7px; }
 .background-controls { display:flex; align-items:end; gap:6px; }
 .background-presets { display:grid; grid-template-columns:repeat(6, 18px); gap:4px; }
 .background-presets button { width:18px; height:18px; padding:0; border-radius:4px; background:var(--swatch); }
 .background-presets button:hover:not(:disabled) { background:var(--swatch); outline:1px solid var(--ink); }
 .background-presets button[aria-pressed=true] { box-shadow:inset 0 0 0 2px var(--paper); }
-.background-picker label { min-width:0; margin:0; }
+.background-controls label { min-width:0; flex:1; margin:0; }
 .background-controls input[type=color],.background-controls button { height:32px; }
-.background-picker input[type=color] { padding:4px 7px; }
+.background-controls input[type=color] { padding:4px 7px; }
+.background-controls .color-action {border:1px solid var(--line);background:var(--paper)}
+.background-controls .color-action:hover:not(:disabled) {background:var(--wash)}
+.background-controls .color-eyedropper {display:grid;place-items:center;padding:0;width:32px;flex:0 0 32px}
+.department-editor .tag-color-trigger {display:grid;place-items:center;width:34px;height:32px;padding:4px}
+.tag-color-trigger .background-sample {display:block;width:100%;height:100%}
 .object textarea { background:inherit; }
 .object:not(.drawing-object) { --card-header:var(--card-color, light-dark(#e1e1e1, #414141)); background:color-mix(in srgb,var(--card-header) 10%,transparent); }
 .object .caption { order:-1; background:var(--card-header); color:var(--card-text, var(--ink)); padding-block:6px; }

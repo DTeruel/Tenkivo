@@ -925,29 +925,28 @@
   let pickingColor=$state(false);
   const screenPicker=(window as Window & {EyeDropper?: new()=>{open():Promise<{sRGBHex:string}>}}).EyeDropper;
   const windowsColorPicker=isTauri() && /Windows/i.test(navigator.userAgent);
-  async function pickBackgroundPixel(object:Item,field:'frameBackground'|'backgroundColor'){
-    if(!editing || pickingColor)return;
-    const owner=project;
+  async function pickScreenPixel(apply:(color:string)=>void){
+    if(pickingColor)return;
     pickingColor=true;
     try{
-      let color:string|null=null;
-      if(screenPicker){
-        try{color=(await new screenPicker().open()).sRGBHex;}
-        catch(error){
-          if(error instanceof DOMException && error.name==='AbortError')return;
-          if(!windowsColorPicker)throw error;
-        }
+      const color=windowsColorPicker
+        ? await invoke<string|null>('pick_screen_color')
+        : screenPicker ? (await new screenPicker().open()).sRGBHex : null;
+      if(color)apply(color);
+    }catch(error){
+      if(!(error instanceof DOMException && error.name==='AbortError')){
+        recordError('Screen color picker',error);status=String(error);
       }
-      if(!color && windowsColorPicker){
-        status='Click a pixel anywhere on the screen. Press Esc to cancel.';
-        color=await invoke<string|null>('pick_screen_color');
-        status='';
-      }
-      if(color && owner===project && editing && board.items.includes(object)){
-        backgroundPreview=undefined;object[field]=color;change();
-      }
-    }catch(error){recordError('Screen color picker',error);status=String(error);}
-    finally{pickingColor=false;}
+    }finally{pickingColor=false;}
+  }
+  function positionColorPopup(event:MouseEvent,pickerId:string){
+    const popup=document.getElementById(pickerId);
+    const anchor=(event.currentTarget as HTMLElement).getBoundingClientRect();
+    if(!popup)return;
+    popup.style.left=Math.max(8,Math.min(anchor.left,window.innerWidth-218))+'px';
+    const below=anchor.bottom+154<=window.innerHeight || anchor.top<154;
+    popup.style.top=below?anchor.bottom+4+'px':'auto';
+    popup.style.bottom=below?'auto':window.innerHeight-anchor.top+4+'px';
   }
   function invalidDraftTags(){return draftCatalog.some(tag=>!tag.name.trim());}
   function saveDraftTags(){return draftCatalog.map(tag=>({...tag,name:tag.name.trim()}));}
@@ -2032,7 +2031,11 @@
           if(event.key!=='ArrowUp' && event.key!=='ArrowDown')return;
           event.preventDefault();event.stopPropagation();moveDraftTag(index,event.key==='ArrowUp'?-1:1);
         }}>⠿</button>
-      <input type="color" aria-label={'Color for '+tag.name} bind:value={tag.color}/>
+      <button type="button" class="tag-color-trigger" aria-label={'Color for '+tag.name} popovertarget={'tag-color-'+tag.id}
+        onclick={event=>positionColorPopup(event,'tag-color-'+tag.id)}>
+        <span class="background-sample" style:--swatch={tag.color}></span>
+      </button>
+      {@render colorPopup('tag-color-'+tag.id,tag.color,false,color=>{if(draftCatalog.includes(tag))tag.color=color;})}
       <input required aria-label="Tag name" bind:value={tag.name}/>
       <button type="button" title="Remove tag" aria-label={'Remove '+tag.name} onclick={()=>draftCatalog=draftCatalog.filter(other=>other.id!==tag.id)}>×</button>
     </div>
@@ -2124,45 +2127,48 @@
   {/if}
 {/snippet}
 
-{#snippet backgroundPicker(object:Item, pickerId:string)}
-  {@const field=object.kind==='Frame'?'frameBackground':'backgroundColor'}
-  {@const color=object.kind==='Frame'?frameColorFor(object):object.backgroundColor??'#808080'}
-  <div class="background-picker">
-    <button type="button" class="background-trigger" popovertarget={pickerId} onclick={event=>{
-      const popup=document.getElementById(pickerId);
-      if(!popup)return;
-      const anchor=event.currentTarget.getBoundingClientRect();
-      popup.style.left=Math.max(8,Math.min(anchor.left,window.innerWidth-198))+'px';
-      if(anchor.bottom+146<=window.innerHeight){
-        popup.style.top=anchor.bottom+4+'px';
-        popup.style.bottom='auto';
-      }else{
-        popup.style.top='auto';
-        popup.style.bottom=window.innerHeight-anchor.top+4+'px';
-      }
-    }}>
-      <span class="background-sample" style:--swatch={backgroundPreview?.item===object?backgroundPreview.color:color} aria-hidden="true"></span>Background color
-    </button>
-    <div class="background-options" id={pickerId} popover="auto">
-    <div class="background-presets" role="group" aria-label="Background color presets">
+{#snippet colorPopup(id:string,color:string,disabled:boolean,apply:(color:string)=>void,reset?:()=>void,preview?:(color?:string)=>void)}
+  <div class="background-options" {id} popover="auto">
+    <div class="background-presets" role="group" aria-label="Color presets">
       {#each framePalette as preset}
-        <button type="button" title={preset} aria-label={'Use '+preset} aria-pressed={object[field]?.toLowerCase()===preset}
-          disabled={!editing} style:--swatch={preset}
-          onclick={()=>{backgroundPreview=undefined;object[field]=preset;change();}}></button>
+        <button type="button" title={preset} aria-label={'Use '+preset} aria-pressed={color.toLowerCase()===preset}
+          {disabled} style:--swatch={preset} onclick={()=>apply(preset)}></button>
       {/each}
     </div>
     <div class="background-controls">
-      <label>Custom color<input type="color" disabled={!editing} value={color}
-        oninput={e=>{backgroundPreview={item:object,color:e.currentTarget.value};}}
-        onblur={()=>{if(backgroundPreview?.item===object)backgroundPreview=undefined;}}
-        onchange={e=>{backgroundPreview=undefined;object[field]=e.currentTarget.value;change();}}/></label>
-      <button disabled={!editing || !object[field]} onclick={()=>{backgroundPreview=undefined;delete object[field];change();}}
-        aria-label="Reset background color">Reset</button>
+      <label>Custom color<input type="color" {disabled} value={color}
+        oninput={event=>preview?.(event.currentTarget.value)} onblur={()=>preview?.()}
+        onchange={event=>apply(event.currentTarget.value)}/></label>
+      {#if screenPicker || windowsColorPicker}
+        <button class="color-action color-eyedropper" type="button" disabled={disabled || pickingColor}
+          title="Pick from screen" aria-label="Pick from screen" onclick={()=>pickScreenPixel(apply)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6 3-3a2.8 2.8 0 0 1 4 4l-3 3m-6-6 8 8m-6-6L4 16l-1 5 5-1 10-10"/></svg>
+        </button>
+      {/if}
+      {#if reset}<button class="color-action" type="button" {disabled} onclick={reset}>Reset</button>{/if}
     </div>
-    {#if screenPicker || windowsColorPicker}
-      <button type="button" disabled={!editing || pickingColor} onclick={()=>pickBackgroundPixel(object,field)}>Pick from screen</button>
-    {/if}
-    </div>
+    {#if pickingColor && windowsColorPicker}<small role="status">Click a pixel · Esc to cancel</small>{/if}
+  </div>
+{/snippet}
+
+{#snippet backgroundPicker(object:Item, pickerId:string)}
+  {@const field=object.kind==='Frame'?'frameBackground':'backgroundColor'}
+  {@const color=object.kind==='Frame'?frameColorFor(object):object.backgroundColor??'#808080'}
+  {@const owner=project}
+  {@const update=(value?:string)=>{
+    if(owner!==project || !editing || !board.items.some(item=>item.id===object.id))return;
+    backgroundPreview=undefined;
+    if(value) object[field]=value;else delete object[field];
+    change();
+  }}
+  <div class="background-picker">
+    <button type="button" class="background-trigger" popovertarget={pickerId} onclick={event=>positionColorPopup(event,pickerId)}>
+      <span class="background-sample" style:--swatch={backgroundPreview?.item===object?backgroundPreview.color:color} aria-hidden="true"></span>Background color
+    </button>
+    {@render colorPopup(pickerId,color,!editing,update,()=>update(),value=>{
+      if(value)backgroundPreview={item:object,color:value};
+      else if(backgroundPreview?.item===object)backgroundPreview=undefined;
+    })}
   </div>
 {/snippet}
 
