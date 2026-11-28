@@ -899,6 +899,41 @@
     draftCatalog=addTagPreset(draftCatalog,selectedTagPreset,selectedPresetTags);
     selectedTagPreset='';
   }
+  function moveDraftTag(index:number, offset:number){
+    const destination=index+offset;
+    if(destination<0 || destination>=draftCatalog.length)return;
+    const reordered=[...draftCatalog];
+    const [tag]=reordered.splice(index,1);
+    reordered.splice(destination,0,tag);
+    draftCatalog=reordered;
+  }
+  let pickingColor=$state(false);
+  const screenPicker=(window as Window & {EyeDropper?: new()=>{open():Promise<{sRGBHex:string}>}}).EyeDropper;
+  const windowsColorPicker=isTauri() && /Windows/i.test(navigator.userAgent);
+  async function pickBackgroundPixel(object:Item,field:'frameBackground'|'backgroundColor'){
+    if(!editing || pickingColor)return;
+    const owner=project;
+    pickingColor=true;
+    try{
+      let color:string|null=null;
+      if(screenPicker){
+        try{color=(await new screenPicker().open()).sRGBHex;}
+        catch(error){
+          if(error instanceof DOMException && error.name==='AbortError')return;
+          if(!windowsColorPicker)throw error;
+        }
+      }
+      if(!color && windowsColorPicker){
+        status='Click a pixel anywhere on the screen. Press Esc to cancel.';
+        color=await invoke<string|null>('pick_screen_color');
+        status='';
+      }
+      if(color && owner===project && editing && board.items.includes(object)){
+        backgroundPreview=undefined;object[field]=color;change();
+      }
+    }catch(error){recordError('Screen color picker',error);status=String(error);}
+    finally{pickingColor=false;}
+  }
   function invalidDraftTags(){return draftCatalog.some(tag=>!tag.name.trim());}
   function saveDraftTags(){return draftCatalog.map(tag=>({...tag,name:tag.name.trim()}));}
   const userIcons=['👤','🦊','🐻','🐱','🐼','🐙','🌙','🌿','🎨','🎧'];
@@ -1968,10 +2003,12 @@
 </script>
 
 {#snippet tagEditor()}
-  {#each draftCatalog as tag (tag.id)}
+  {#each draftCatalog as tag,index (tag.id)}
     <div class="department-editor">
       <input type="color" aria-label={'Color for '+tag.name} bind:value={tag.color}/>
       <input required aria-label="Tag name" bind:value={tag.name}/>
+      <button type="button" title="Move up" aria-label={'Move '+tag.name+' up'} disabled={index===0} onclick={()=>moveDraftTag(index,-1)}>↑</button>
+      <button type="button" title="Move down" aria-label={'Move '+tag.name+' down'} disabled={index===draftCatalog.length-1} onclick={()=>moveDraftTag(index,1)}>↓</button>
       <button type="button" title="Remove tag" aria-label={'Remove '+tag.name} onclick={()=>draftCatalog=draftCatalog.filter(other=>other.id!==tag.id)}>×</button>
     </div>
   {/each}
@@ -2097,6 +2134,9 @@
       <button disabled={!editing || !object[field]} onclick={()=>{backgroundPreview=undefined;delete object[field];change();}}
         aria-label="Reset background color">Reset</button>
     </div>
+    {#if screenPicker || windowsColorPicker}
+      <button type="button" disabled={!editing || pickingColor} onclick={()=>pickBackgroundPixel(object,field)}>Pick from screen</button>
+    {/if}
     </div>
   </div>
 {/snippet}
