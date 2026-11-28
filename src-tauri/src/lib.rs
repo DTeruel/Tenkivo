@@ -60,7 +60,7 @@ fn register_project_files() -> std::io::Result<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(not(target_os = "android"), tauri::command)]
 fn project_availability(path: String) -> Result<&'static str, String> {
     Ok(match fs::metadata(project_file(&path)?) {
         Ok(meta) if meta.is_file() => "Available",
@@ -73,7 +73,7 @@ fn project_availability(path: String) -> Result<&'static str, String> {
     })
 }
 
-#[tauri::command]
+#[cfg_attr(not(target_os = "android"), tauri::command)]
 fn open_project(path: String) -> Result<String, String> {
     fs::read_to_string(project_file(&path)?).map_err(|err| err.to_string())
 }
@@ -96,7 +96,7 @@ mod project_tests {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(not(target_os = "android"), tauri::command)]
 fn save_project(path: String, document: String) -> Result<(), String> {
     let target = project_file(&path)?;
     let parent = target.parent().ok_or("Invalid project location.")?;
@@ -109,6 +109,8 @@ fn save_project(path: String, document: String) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+mod android_documents;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if updates::apply_if_staged() {
@@ -126,9 +128,13 @@ pub fn run() {
             }
         }
     }
+    #[cfg(target_os = "android")]
+    use android_documents as documents;
+    #[cfg(not(target_os = "android"))]
+    use crate as documents;
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_opener::init());
+    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
     builder
         .setup(|app| {
             use tauri::Manager;
@@ -202,9 +208,9 @@ pub fn run() {
             online::access::online_invite_collaborator,
             online::access::online_remove_editor,
             online::access::online_cancel_invitation,
-            open_project,
+            documents::open_project,
             startup_project,
-            project_availability,
+            documents::project_availability,
             export::export_zip,
             export::export_pdf,
             export::open_pdf_location,
@@ -217,7 +223,7 @@ pub fn run() {
             attachments::reveal_attachment,
             attachments::open_web,
             attachments::web_preview,
-            save_project,
+            documents::save_project,
             updates::check_update,
             updates::install_update,
             restart_after_update,

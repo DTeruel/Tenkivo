@@ -62,6 +62,7 @@ struct Device {
     interval: u64,
     expires: Instant,
     next_poll: Instant,
+    grant: Option<Grant>,
 }
 
 #[derive(Deserialize)]
@@ -93,7 +94,7 @@ struct SavedSession {
     expires_at: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Grant {
     access_token: String,
     refresh_token: Option<String>,
@@ -228,6 +229,7 @@ pub async fn online_sign_in(
     session.pending = Some(Device {
         client_id,
         code: device.device_code,
+        grant: None,
         interval,
         expires: now + Duration::from_secs(device.expires_in.min(1800)),
         next_poll: now + Duration::from_secs(interval),
@@ -261,34 +263,55 @@ pub async fn online_poll(state: State<'_, Online>) -> Result<Poll, String> {
         (generation, device.clone())
     };
     let client = client()?;
-    let response = checked(
-        client
-            .post("https://github.com/login/oauth/access_token")
-            .header("Accept", "application/json")
-            .form(&[
-                ("client_id", device.client_id.as_str()),
-                ("device_code", device.code.as_str()),
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-            ])
-            .send()
-            .await
-            .map_err(connection_error)?,
-    )?;
-    let data: Value = response.json().await.map_err(connection_error)?;
-    if data["access_token"].is_string() {
-        let grant: Grant = serde_json::from_value(data)
-            .map_err(|_| "GitHub returned an invalid sign-in response.")?;
-        let account: Account = checked(
-            client
-                .get(format!("{API}/user"))
-                .bearer_auth(&grant.access_token)
-                .send()
-                .await
-                .map_err(connection_error)?,
-        )?
-        .json()
-        .await
-        .map_err(connection_error)?;
+    // Keep the authorization alive if Android suspends networking in the background.
+    macro_rules! poll_request {
+        ($request:expr, $stage:literal) => {
+            match $request {
+                Ok(value) => value,
+                Err(error) => {
+                    crate::diagnostics::error($stage, connection_error(error));
+                    return Ok(Poll::Pending { interval: device.interval.max(5) });
+                }
+            }
+        };
+    }
+
+    let (grant, oauth_error) = if let Some(grant) = device.grant {
+        (Some(grant), None)
+    } else {
+        let response = checked(poll_request!(
+            client.post("https://github.com/login/oauth/access_token")
+                .header("Accept", "application/json")
+                .form(&[
+                    ("client_id", device.client_id.as_str()),
+                    ("device_code", device.code.as_str()),
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ])
+                .send().await,
+            "GitHub token exchange"
+        ))?;
+        let data: Value = poll_request!(response.json().await, "Read GitHub token response");
+        if data["access_token"].is_string() {
+            let grant: Grant = serde_json::from_value(data)
+                .map_err(|_| "GitHub returned an invalid sign-in response.")?;
+            let mut session = state.session.lock().unwrap();
+            if session.generation != generation {
+                return Err("Sign-in was cancelled.".into());
+            }
+            if let Some(pending) = session.pending.as_mut() {
+                pending.grant = Some(grant.clone());
+            }
+            (Some(grant), None)
+        } else {
+            (None, data["error"].as_str().map(str::to_owned))
+        }
+    };
+    if let Some(grant) = grant {
+        let response = checked(poll_request!(
+            client.get(format!("{API}/user")).bearer_auth(&grant.access_token).send().await,
+            "Load GitHub account after sign-in"
+        ))?;
+        let account: Account = poll_request!(response.json().await, "Read GitHub account response");
         let credentials = grant.into_session(account.clone(), device.client_id);
         let file = session_store::open(&state.session_dir).await?;
         let mut session = state.session.lock().unwrap();
@@ -306,7 +329,7 @@ pub async fn online_poll(state: State<'_, Online>) -> Result<Poll, String> {
     if session.generation != generation {
         return Err("Sign-in was cancelled.".into());
     }
-    match data["error"].as_str() {
+    match oauth_error.as_deref() {
         Some("authorization_pending") => Ok(Poll::Pending {
             interval: device.interval,
         }),

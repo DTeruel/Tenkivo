@@ -543,10 +543,15 @@
       const prompt=await invoke<{user_code:string;interval:number}>('online_sign_in',{clientId:id});
       if(attempt!==signInAttempt)return;
       if(!configuredClientId)localStorage.setItem('studio-github-client-id',id);
-      deviceCode=prompt.user_code;
+      copiedCode=false;deviceCode=prompt.user_code;
       signInTimer=setTimeout(()=>void pollSignIn(attempt),prompt.interval*1000);
     }catch(error){if(attempt===signInAttempt)onlineError=String(error);}
     finally{if(attempt===signInAttempt)onlineWorking=false;}
+  }
+  let copiedCode=$state(false);
+  async function copySignInCode(){
+    try{await navigator.clipboard.writeText(deviceCode);copiedCode=true;}
+    catch{onlineError='Could not copy the code. Press and hold it to copy manually.';}
   }
   async function pollSignIn(attempt:number){
     try{
@@ -1735,6 +1740,7 @@
     change();dialog.close();
   }
   async function load(raw:string,location:string,remote?:OnlineProject){
+    if(!raw.trim())throw Error('This project file is empty. Create a new project or open a saved copy.');
     const data:unknown=JSON.parse(raw);
     if(data && typeof data==='object' && 'pages' in data && Array.isArray(data.pages)){
       migrateLegacyDiagrams(data as Project);
@@ -1750,7 +1756,7 @@
     return true;
   }
   async function openFile(){
-    if(!isTauri() || /Android/i.test(navigator.userAgent)){fileInput.click();return;}
+    if(!isTauri()){fileInput.click();return;}
     try{const f=await open({filters:[{name:'Tenkivo projects',extensions:['tkv']}]});if(f && await confirmUnsaved('open'))await load(await invoke('open_project',{path:f}),f);}
     catch(e){recordError('Project file',e);status=String(e);if(welcome)welcomeError=status;}
   }
@@ -2713,7 +2719,7 @@
       {/if}
     {:else if deviceCode}
       <p>Enter this code on GitHub to connect your account.</p>
-      <p><strong>{deviceCode}</strong></p>
+      <p class="row" style="justify-content:flex-start"><strong style="user-select:all">{deviceCode}</strong><button type="button" onclick={copySignInCode}>{copiedCode?'Copied':'Copy code'}</button></p>
       <div class="dialog-actions"><button type="button" onclick={()=>void invoke('open_web',{url:'https://github.com/login/device'}).catch(error=>onlineError=String(error))}>Open GitHub sign-in ↗</button></div>
     {:else}
       <form onsubmit={e=>{e.preventDefault();void requestSignIn();}}>
