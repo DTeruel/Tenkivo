@@ -314,10 +314,10 @@
   function travel(step:number){
     if(historyMenu)historyMenu.open=false;
     const dest=history[cursor+step];if(!dest)return;
-    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matches(itemTags(o),filters))));
+    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesItemTags(itemTags(o),filters))));
     inline='';range=undefined;gesture=undefined;liveBox=undefined;drag=undefined;marquee=undefined;menu=undefined;
   }
-  function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matches(itemTags(o),next)).map(o=>o.id);}
+  function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesItemTags(itemTags(o),next)).map(o=>o.id);}
   function context(e:MouseEvent,p?:Page,o?:Item){e.preventDefault();e.stopPropagation();selectedConnection='';if(o && !ids.includes(o.id))ids=[o.id];menu={x:Math.min(e.clientX,innerWidth-190),y:Math.min(e.clientY,innerHeight-260),item:o,page:p};}
   function removeObjects(selection=ids){
     if(!editing || !selection.length)return;
@@ -395,10 +395,10 @@
     if(pasted.connections.length)board.connections=[...board.connections??[],...pasted.connections];
     canvasClipboard={...clipboard,pastes:clipboard.pastes+1};
     const roots=new Set(pasted.roots);
-    ids=pasted.items.filter(o=>roots.has(o.id) && matches(itemTags(o),filters)).map(o=>o.id);
+    ids=pasted.items.filter(o=>roots.has(o.id) && matchesItemTags(itemTags(o),filters)).map(o=>o.id);
     selectedConnection='';frameOnly='';focusArea='canvas';menu=undefined;
     change();
-    const hidden=pasted.items.some(o=>!matches(itemTags(o),filters));
+    const hidden=pasted.items.some(o=>!matchesItemTags(itemTags(o),filters));
     status='Pasted '+pasted.items.length+(pasted.items.length===1?' object':' objects')+
       (hidden?' · Tag filters hide some pasted content':'');
   }
@@ -907,6 +907,21 @@
     reordered.splice(destination,0,tag);
     draftCatalog=reordered;
   }
+  let draggedTag=$state('');
+  let tagDropTarget=$state('');
+  function trackTagDrop(event:PointerEvent){
+    if(!draggedTag)return;
+    tagDropTarget=document.elementFromPoint(event.clientX,event.clientY)
+      ?.closest<HTMLElement>('[data-draft-tag]')?.dataset.draftTag??'';
+  }
+  function clearTagDrag(){draggedTag='';tagDropTarget='';}
+  function finishTagDrag(event:PointerEvent){
+    trackTagDrop(event);
+    const source=draftCatalog.findIndex(tag=>tag.id===draggedTag);
+    const target=draftCatalog.findIndex(tag=>tag.id===tagDropTarget);
+    if(source!==-1 && target!==-1 && source!==target)moveDraftTag(source,target-source);
+    clearTagDrag();
+  }
   let pickingColor=$state(false);
   const screenPicker=(window as Window & {EyeDropper?: new()=>{open():Promise<{sRGBHex:string}>}}).EyeDropper;
   const windowsColorPicker=isTauri() && /Windows/i.test(navigator.userAgent);
@@ -1075,7 +1090,7 @@
   }
   let visible = $derived(board.items.filter(o=>{
     const b=bounds(o);
-    return (matches(itemTags(o),filters)) && b.x*zoom+tx<width && (b.x+b.w)*zoom+tx>0 && b.y*zoom+ty<height && (b.y+b.h)*zoom+ty>0;
+    return (matchesItemTags(itemTags(o),filters)) && b.x*zoom+tx<width && (b.x+b.w)*zoom+tx>0 && b.y*zoom+ty<height && (b.y+b.h)*zoom+ty>0;
   }));
   let treeDrop = $state(''), draggingPage=$state('');
   let frameOnly=$state('');
@@ -1085,6 +1100,7 @@
     return map;
   });
   function matches(tags:Department[],filter:Department[]){return !filter.length || !tags.length || tags.some(d=>filter.includes(d));}
+  function matchesItemTags(tags:Department[],filter:Department[]){return !filter.length || tags.some(tag=>filter.includes(tag));}
   function itemTags(o:Item){return o.inheritDepartment?pageTags.get(current)??[]:(o.departments??(departments.includes(o.department)?[o.department]:[]));}
   function toggleObjectTag(id:string,enabled:boolean){
     if(!editing)return;
@@ -1312,7 +1328,7 @@
     const target=p?.items.find(o=>o.id===to.itemId);
     if(!p || (to.itemId && !target)){status='Link destination is missing.';return;}
     await navigate(p);
-    if(target){if(p.folder){folderCanvas=p.id;await tick();}if(!matches(itemTags(target),filters)){status='Destination hidden by tag filters.';return;}ids=[target.id];fit([target]);}
+    if(target){if(p.folder){folderCanvas=p.id;await tick();}if(!matchesItemTags(itemTags(target),filters)){status='Destination hidden by tag filters.';return;}ids=[target.id];fit([target]);}
   }
   function remember(o:Item, field:HTMLTextAreaElement) {
     range={id:o.id,start:field.selectionStart,end:field.selectionEnd};
@@ -1451,7 +1467,7 @@
   }
   const readHint='Read mode is on. Press E to enable editing.';
   function toggleEdit() { openingEditPending=false;stopDrawing();wire=undefined;selectedConnection='';if(!editing){requestEditing();return;} frameOnly='';editing=false;editorId=''; if(status===readHint)status='';inline='';gesture=undefined;liveBox=undefined;drag=undefined; }
-  function fit(objects: Item[] = picked.length ? picked : board.items.filter(o=>matches(itemTags(o),filters))) {
+  function fit(objects: Item[] = picked.length ? picked : board.items.filter(o=>matchesItemTags(itemTags(o),filters))) {
     if (!objects.length) {zoom=1;tx=30;ty=40;return;}
     const boxes=objects.map(bounds);
     const left=Math.min(...boxes.map(o=>o.x)), top=Math.min(...boxes.map(o=>o.y));
@@ -1473,7 +1489,7 @@
   }
   let altHeld=$state(false),selectedConnection=$state('');
   let wire=$state<{pointer:number;from:ObjectPort;x:number;y:number;target?:ObjectPort}>();
-  const connectable=$derived(board.items.filter(o=>matches(itemTags(o),filters)));
+  const connectable=$derived(board.items.filter(o=>matchesItemTags(itemTags(o),filters)));
   const connectionObjects=$derived(new Map(connectable.map(o=>[o.id,o])));
   const arrows=$derived((board.connections??[]).flatMap(edge=>{
     const from=connectionObjects.get(edge.from.objectId),to=connectionObjects.get(edge.to.objectId);
@@ -1589,7 +1605,7 @@
     if(marquee){
       const p=worldPoint(e),m=marquee;m.endX=p.x;m.endY=p.y;
       const l=Math.min(m.x,p.x),r=Math.max(m.x,p.x),t=Math.min(m.y,p.y),b=Math.max(m.y,p.y);
-      ids=[...new Set([...m.prior,...board.items.filter(o=>{const v=bounds(o);return (matches(itemTags(o),filters)) && v.x>=l && v.y>=t && v.x+v.w<=r && v.y+v.h<=b;}).map(o=>o.id)])];return;
+      ids=[...new Set([...m.prior,...board.items.filter(o=>{const v=bounds(o);return (matchesItemTags(itemTags(o),filters)) && v.x>=l && v.y>=t && v.x+v.w<=r && v.y+v.h<=b;}).map(o=>o.id)])];return;
     }
     if(gesture && editing){
       const {box,px,py,handle,startAngle,children}=gesture;
@@ -2004,11 +2020,20 @@
 
 {#snippet tagEditor()}
   {#each draftCatalog as tag,index (tag.id)}
-    <div class="department-editor">
+    <div class="department-editor" data-draft-tag={tag.id} class:tag-drop-target={tagDropTarget===tag.id && draggedTag!==tag.id}>
+      <button type="button" class="tag-grip" title="Drag to reorder, or use the arrow keys" aria-label={'Reorder '+tag.name}
+        onpointerdown={event=>{
+          if(event.button!==0 || !event.isPrimary)return;
+          draggedTag=tag.id;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onpointermove={trackTagDrop} onpointerup={finishTagDrag} onlostpointercapture={clearTagDrag}
+        onkeydown={event=>{
+          if(event.key!=='ArrowUp' && event.key!=='ArrowDown')return;
+          event.preventDefault();event.stopPropagation();moveDraftTag(index,event.key==='ArrowUp'?-1:1);
+        }}>⠿</button>
       <input type="color" aria-label={'Color for '+tag.name} bind:value={tag.color}/>
       <input required aria-label="Tag name" bind:value={tag.name}/>
-      <button type="button" title="Move up" aria-label={'Move '+tag.name+' up'} disabled={index===0} onclick={()=>moveDraftTag(index,-1)}>↑</button>
-      <button type="button" title="Move down" aria-label={'Move '+tag.name+' down'} disabled={index===draftCatalog.length-1} onclick={()=>moveDraftTag(index,1)}>↓</button>
       <button type="button" title="Remove tag" aria-label={'Remove '+tag.name} onclick={()=>draftCatalog=draftCatalog.filter(other=>other.id!==tag.id)}>×</button>
     </div>
   {/each}

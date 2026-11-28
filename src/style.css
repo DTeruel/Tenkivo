@@ -177,6 +177,9 @@ header nav {display:flex;align-items:center;gap:4px}
 .department-editor select {width:4em;flex:none}
 .department-editor input:not([type=color]) {flex:1;min-width:0}
 .department-editor button {flex:none;padding-inline:7px}
+.tag-grip {cursor:grab;touch-action:none;user-select:none}
+.tag-grip:active {cursor:grabbing}
+.tag-drop-target {outline:1px solid var(--accent);border-radius:4px}
 .project-form > .add-project-entry + .add-project-entry {margin-top:8px;margin-bottom:16px}
 
 .attachment-actions {display:flex;flex-wrap:wrap;gap:6px}
