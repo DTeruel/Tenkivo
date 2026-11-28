@@ -2136,9 +2136,10 @@
       {/each}
     </div>
     <div class="background-controls">
-      <label>Custom color<input type="color" {disabled} value={color}
-        oninput={event=>preview?.(event.currentTarget.value)} onblur={()=>preview?.()}
-        onchange={event=>apply(event.currentTarget.value)}/></label>
+      <label>Custom color<input type="text" {disabled} value={color} maxlength="7" aria-label="Custom hex color" style:--swatch={color}
+        oninput={event=>{const value=event.currentTarget.value;if(/^#[0-9a-f]{6}$/i.test(value))preview?.(value);}}
+        onchange={event=>{const input=event.currentTarget;const value='#'+input.value.replace(/^#/,'');if(/^#[0-9a-f]{6}$/i.test(value))apply(value);else input.value=color;}}
+        onblur={()=>preview?.()}/></label>
       {#if screenPicker || windowsColorPicker}
         <button class="color-action color-eyedropper" type="button" disabled={disabled || pickingColor}
           title="Pick from screen" aria-label="Pick from screen" onclick={()=>pickScreenPixel(apply)}>

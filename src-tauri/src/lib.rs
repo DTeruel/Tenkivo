@@ -4,39 +4,14 @@ mod attachments;
 mod diagnostics;
 mod export;
 mod updates;
+#[cfg(windows)]
+mod screen_picker;
 mod online;
 #[tauri::command]
 async fn pick_screen_color() -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
-        use windows::Win32::{
-            Foundation::POINT,
-            Graphics::Gdi::{GetDC, GetPixel, ReleaseDC},
-            UI::{Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON},
-                WindowsAndMessaging::GetCursorPos},
-        };
-        return tauri::async_runtime::spawn_blocking(|| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            let mut armed = false;
-            while std::time::Instant::now() < deadline {
-                unsafe {
-                    if GetAsyncKeyState(VK_ESCAPE.0.into()) < 0 { return Ok(None); }
-                    let pressed = GetAsyncKeyState(VK_LBUTTON.0.into()) < 0;
-                    if !pressed { armed = true; }
-                    if armed && pressed {
-                        let mut point = POINT::default();
-                        GetCursorPos(&mut point).map_err(|e| e.to_string())?;
-                        let dc = GetDC(None);
-                        let color = GetPixel(dc, point.x, point.y).0;
-                        let _ = ReleaseDC(None, dc);
-                        if color == u32::MAX { return Err("Could not read the selected pixel.".into()); }
-                        return Ok(Some(format!("#{:02x}{:02x}{:02x}", color & 255, (color >> 8) & 255, (color >> 16) & 255)));
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(12));
-            }
-            Ok(None)
-        }).await.map_err(|e| e.to_string())?;
+        return tauri::async_runtime::spawn_blocking(screen_picker::pick).await.map_err(|e| e.to_string())?;
     }
     #[cfg(not(windows))]
     Err("Screen color picking is unavailable on this platform.".into())
