@@ -62,7 +62,7 @@ mod tests {
     #[ignore = "requires an interactive Windows Explorer session"]
     fn explorer_selects_copied_attachment() {
         let tmp = tempfile::tempdir().unwrap();
-        let project = tmp.path().join("Design.gdstudio");
+        let project = tmp.path().join("Design.tkv");
         let dir = project.with_extension("assets").join("clip folder");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Audio, versión 2.wav");
@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn audio_paths_resolve_for_linked_and_copied_recordings() {
         let tmp = tempfile::tempdir().unwrap();
-        let project = tmp.path().join("Notes.gdstudio");
+        let project = tmp.path().join("Notes.tkv");
         let clip = tmp.path().join("Cue 01.WAV");
         fs::write(&clip, b"wave fixture").unwrap();
         for local in [false, true] {
@@ -110,7 +110,7 @@ mod tests {
         fs::create_dir(&original).unwrap();
         fs::write(original.join("design.txt"), "draft").unwrap();
         fs::write(original.join("editor.lnk"), b"shortcut bytes").unwrap();
-        let project = work.join("test.gdstudio");
+        let project = work.join("test.tkv");
         fs::write(&project, "{}").unwrap();
         let src = original.to_str().unwrap().to_string();
         let copied = import(project.to_str().unwrap(), vec![src.clone()], true)
@@ -121,7 +121,7 @@ mod tests {
             .remove(0);
         let moved = tmp.path().join("moved");
         fs::rename(&work, &moved).unwrap();
-        let new_project = moved.join("test.gdstudio");
+        let new_project = moved.join("test.tkv");
         let local = resolve(new_project.to_str().unwrap(), &copied.attachment).unwrap();
         assert_eq!(
             fs::read(local.join("editor.lnk")).unwrap(),

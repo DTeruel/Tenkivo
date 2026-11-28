@@ -20,10 +20,10 @@ fn restart_after_update(app: tauri::AppHandle) {
 
 fn project_file(path: &str) -> Result<&Path, String> {
     let file = Path::new(path);
-    if file.is_absolute() && file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tkv") || ext.eq_ignore_ascii_case("gdstudio")) {
+    if file.is_absolute() && file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tkv")) {
         Ok(file)
     } else {
-        Err("Choose a Tenkivo project file (.tkv or .gdstudio).".into())
+        Err("Choose a Tenkivo project file (.tkv).".into())
     }
 }
 
@@ -84,7 +84,7 @@ mod project_tests {
     #[test]
     fn recent_file_can_be_reopened_and_saved_at_the_same_path() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Recent.gdstudio").to_str().unwrap().to_owned();
+        let path = dir.path().join("Recent.tkv").to_str().unwrap().to_owned();
         assert_eq!(project_availability(path.clone()).unwrap(), "Missing");
         save_project(path.clone(), "original".into()).unwrap();
         assert_eq!(project_availability(path.clone()).unwrap(), "Available");

@@ -1750,8 +1750,8 @@
     return true;
   }
   async function openFile(){
-    if(!isTauri()){fileInput.click();return;}
-    try{const f=await open({filters:[{name:'Tenkivo projects',extensions:['tkv','gdstudio']}]});if(f && await confirmUnsaved('open'))await load(await invoke('open_project',{path:f}),f);}
+    if(!isTauri() || /Android/i.test(navigator.userAgent)){fileInput.click();return;}
+    try{const f=await open({filters:[{name:'Tenkivo projects',extensions:['tkv']}]});if(f && await confirmUnsaved('open'))await load(await invoke('open_project',{path:f}),f);}
     catch(e){recordError('Project file',e);status=String(e);if(welcome)welcomeError=status;}
   }
   const storedMinutes=Number(localStorage.getItem('autosave-minutes'));
@@ -2835,6 +2835,6 @@
     <KeyboardShortcuts/>
   {:else}<form onsubmit={e=>{e.preventDefault();void named();}}><label>Name<input required bind:value={name}/></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!name.trim()}>Create</button></div></form>{/if}</dialog>
   <input hidden bind:this={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={e=>{void importImages([...(e.currentTarget.files??[])],insertAt?.x,insertAt?.y);e.currentTarget.value='';}}/>
-  <input hidden bind:this={fileInput} type="file" accept=".tkv,.gdstudio" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(await confirmUnsaved('open'))await load(await f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
+  <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await load(await f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
 </div>
 <ExportDialog bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} notify={exportNotice}/>

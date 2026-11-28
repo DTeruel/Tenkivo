@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn archive_survives_relocation_and_failed_reexport() {
         let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("Source.gdstudio");
+        let src = tmp.path().join("Source.tkv");
         let dest = tmp.path().join("shared.zip");
         let assets = src.with_extension("assets");
         fs::create_dir_all(assets.join("copies/empty")).unwrap();
@@ -229,7 +229,7 @@ mod tests {
             .unwrap()
             .extract(&moved)
             .unwrap();
-        let opened = moved.join("Source.gdstudio");
+        let opened = moved.join("Source.tkv");
         assert_eq!(fs::read_to_string(&opened).unwrap(), manifest);
         let a = serde_json::from_value(attachment).unwrap();
         assert_eq!(

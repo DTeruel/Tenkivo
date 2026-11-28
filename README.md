@@ -4,7 +4,7 @@ A local desktop prototype for organizing game design references on an infinite c
 
 ## Release 0.14.0
 
-The workspace is now **Tenkivo**. Existing `.gdstudio` projects keep the same format.
+The workspace is now **Tenkivo**.
 
 ## Release 0.13.0
 
@@ -127,7 +127,7 @@ Select an image, frame, note or shortcut and choose **Link object** in the inspe
 - Double-click notes to edit. Use the inspector to change object names, dimensions, text size and departments. Filter objects with the department buttons above the canvas.
 - Choose a light, dark or system theme. Use **Ctrl/Cmd + S** to save a portable local project.
 
-Projects use a versioned JSON document with a `.tkv` extension. Existing `.gdstudio` files can still be opened. Launch the Windows portable once to associate `.tkv` files with Tenkivo for your account. Double-clicking a project opens it in a new Tenkivo window. For projects with copied attachments, move the project file and the matching `.assets` folder together. Linked originals must remain accessible at their original location. Save explicitly before closing.
+Projects use a versioned JSON document with a `.tkv` extension. Launch the Windows portable once to associate `.tkv` files with Tenkivo for your account. Double-clicking a project opens it in a new Tenkivo window. For projects with copied attachments, move the project file and the matching `.assets` folder together. Linked originals must remain accessible at their original location. Save explicitly before closing.
 
 ## Development
 
