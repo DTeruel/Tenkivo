@@ -13,14 +13,14 @@
   let chatMounted=$state(false);
   $effect(()=>{if(panelClass==='ai-chat' && open)chatMounted=true;});
   const minWidth=170, maxWidth=640;
-  const widthKey='studio-pages-width';
-  let preferredWidth=$state(Number(localStorage.getItem(widthKey)) || 0);
+  function widthKey(){return panelClass==='sidebar'?'studio-pages-width':'studio-'+panelClass+'-width';}
+  let preferredWidth=$state(Number(localStorage.getItem(widthKey())) || 0);
   let resizeStart:{x:number;width:number}|undefined;
 
   function setWidth(width:number){
     const limit=Math.min(maxWidth,Math.max(minWidth,Math.floor(panel.parentElement!.clientWidth*.55)));
     preferredWidth=Math.max(minWidth,Math.min(limit,Math.round(width)));
-    localStorage.setItem(widthKey,String(preferredWidth));
+    localStorage.setItem(widthKey(),String(preferredWidth));
   }
   function beginResize(event:PointerEvent){
     if(event.button!==0 || !event.isPrimary)return;
@@ -92,7 +92,7 @@
 <svelte:window onpointermove={move} onpointerup={finish} onpointercancel={cancel} onblur={cancel}/>
 <aside bind:this={panel} class={panelClass} class:collapsed={!open} aria-label={name}
   data-dock={panelClass} data-side={side} style:order={side==='left'?-distance:distance}
-  style:width={panelClass==='sidebar' && open && preferredWidth? `clamp(${minWidth}px, ${preferredWidth}px, 55%)`:undefined}>
+  style:width={open && preferredWidth? `clamp(${minWidth}px, ${preferredWidth}px, 55%)`:undefined}>
   <div class="panel-head">
     <button class="panel-grip" title={'Drag '+name+' to either edge, or use the arrow keys'} aria-label={'Move '+name}
       onpointerdown={begin} onkeydown={key}>
@@ -104,8 +104,8 @@
     </button>
   </div>
   {#if open || chatMounted}<div class="panel-content" hidden={!open}>{@render children()}</div>{/if}
-  {#if open && panelClass==='sidebar'}
-    <button class="panel-resize" aria-label="Resize Pages" title="Drag to resize Pages, or use the arrow keys"
+  {#if open}
+    <button class="panel-resize" aria-label={'Resize '+name} title={'Drag to resize '+name+', or use the arrow keys'}
       onpointerdown={beginResize} onpointermove={resizePanel}
       onlostpointercapture={()=>resizeStart=undefined} onkeydown={resizeWithKeys}></button>
   {/if}
