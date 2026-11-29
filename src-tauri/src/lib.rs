@@ -39,6 +39,13 @@ fn project_file(path: &str) -> Result<&Path, String> {
 }
 
 #[tauri::command]
+fn open_project_folder(path: String) -> Result<(), String> {
+    let folder = project_file(&path)?.parent().filter(|folder| folder.is_dir())
+        .ok_or("The project folder is unavailable.")?;
+    attachments::system_open(folder)
+}
+
+#[tauri::command]
 fn startup_project() -> Option<String> {
     let arg = std::env::args_os().nth(1)?;
     let path = std::path::absolute(arg).ok()?;
@@ -245,6 +252,7 @@ pub fn run() {
             documents::open_project,
             startup_project,
             documents::project_availability,
+            open_project_folder,
             export::export_zip,
             export::export_pdf,
             export::open_pdf_location,

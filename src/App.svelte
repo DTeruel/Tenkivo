@@ -128,6 +128,11 @@
     localStorage.setItem('studio-recent',JSON.stringify(recent));
     if(localStorage.getItem('studio-last')===location)localStorage.removeItem('studio-last');
   }
+  async function openRecentFolder(location:string){
+    welcomeError='';
+    try{await invoke('open_project_folder',{path:location});}
+    catch(error){welcomeError='Could not open the project folder · '+String(error);}
+  }
   async function checkRecent(){
     if(!isTauri())return;
     await Promise.all(recent.map(async v=>{
@@ -2260,7 +2265,10 @@
             {@const state=availability[entry.path]??'Checking…'}
             <div class="recent-project"><button disabled={launching || busy || state!=='Available'} onclick={()=>openRecent(entry.path)}><strong>{entry.name}</strong><small>{entry.path}</small></button>
               <span class:available={state==='Available'}><b aria-hidden="true">{state==='Available'?'✓':state==='Checking…'?'…':'⚠'}</b> {state}</span>
-              {#if state==='Missing' || state==='Unavailable'}<button title="Remove from recent projects" onclick={()=>forgetProject(entry.path)}>Remove</button>{/if}
+              <div class="recent-project-actions">
+                <button type="button" disabled={/Android|iPhone|iPad/i.test(navigator.userAgent)} aria-label={'Open folder for '+entry.name} onclick={()=>openRecentFolder(entry.path)}>Open Folder</button>
+                <button type="button" aria-label={'Remove '+entry.name+' from the list'} onclick={()=>forgetProject(entry.path)}>Remove from list</button>
+              </div>
             </div>
           {:else}<p>No recent local projects.</p>{/each}
         </section>
