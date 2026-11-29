@@ -5,6 +5,7 @@
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
   import TableEditor from './TableEditor.svelte';
+  import AiChat from './AiChat.svelte';
   import DockPanel from './DockPanel.svelte';
   import type { DockId } from './DockPanel.svelte';
   import {canvasEdges,canvasDropTarget,type CanvasEdge} from './canvasDock';
@@ -251,7 +252,7 @@
   }
   const snapKeys=['move','resize','rotate'] as const;
   let pagesSide=$state(localStorage.getItem('pages-side')??'left'), inspectorSide=$state(localStorage.getItem('inspector-side')??'right');
-  const defaultDockOrder:DockId[]=['sidebar','search-panel','inspector'];
+  const defaultDockOrder:DockId[]=['sidebar','search-panel','inspector','ai-chat'];
   const savedDockOrder=localStorage.getItem('dock-order')?.split(',')??[];
   let dockOrder=$state.raw<DockId[]>([
     ...new Set([...savedDockOrder,...defaultDockOrder].filter((id):id is DockId=>defaultDockOrder.includes(id as DockId)))
@@ -1305,6 +1306,9 @@
   }
   let searchQuery=$state('');
   let searchOpen=$state(false);
+  let aiOpen=$state(localStorage.getItem('ai-open')==='true');
+  let aiSide=$state(localStorage.getItem('ai-side')==='left'?'left':'right');
+  $effect(()=>{localStorage.setItem('ai-open',String(aiOpen));localStorage.setItem('ai-side',aiSide);});
   let searchSide=$state(localStorage.getItem('search-side-v2')==='left'?'left':'right');
   $effect(()=>{
     localStorage.setItem('search-side-v2',searchSide);
@@ -2418,6 +2422,9 @@
     <button class="mode-switch" class:edit={editing} class:read-mode={!editing} onclick={toggleEdit} title={editing?'Switch to read mode (E)':'Enable editing (E)'}>{#if !editing}<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg>{/if}{editing?'Editing · '+(editor?.name??''):'Read mode'}</button>
   </div>
   <div class="workspace">
+  <DockPanel name="AI Chat" panelClass="ai-chat" rank={dockOrder.indexOf('ai-chat')} onreorder={reorderDock} bind:side={aiSide} bind:open={aiOpen}>
+    {#key projectViewKey()}<AiChat identity={projectViewKey()}/>{/key}
+  </DockPanel>
   <DockPanel name="Search" panelClass="search-panel" rank={dockOrder.indexOf('search-panel')} onreorder={reorderDock} bind:side={searchSide} bind:open={searchOpen}>
       <label>Search project<input type="search" placeholder="Pages, objects, notes or cells" bind:this={searchInput} bind:value={searchQuery}
         onkeydown={e=>{

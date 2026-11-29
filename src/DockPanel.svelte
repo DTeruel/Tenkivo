@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type DockId='sidebar'|'inspector'|'search-panel';
+  export type DockId='sidebar'|'inspector'|'search-panel'|'ai-chat';
 </script>
 
 <script lang="ts">
@@ -10,6 +10,8 @@
     onreorder:(dock:DockId,neighbor:DockId,outer:boolean)=>void;
   } = $props();
   let panel:HTMLElement;
+  let chatMounted=$state(false);
+  $effect(()=>{if(panelClass==='ai-chat' && open)chatMounted=true;});
   const minWidth=170, maxWidth=640;
   const widthKey='studio-pages-width';
   let preferredWidth=$state(Number(localStorage.getItem(widthKey)) || 0);
@@ -101,7 +103,7 @@
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" aria-hidden="true" style:transform={(side==='left')===open?'':'rotate(180deg)'}><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
     </button>
   </div>
-  {#if open}<div class="panel-content">{@render children()}</div>{/if}
+  {#if open || chatMounted}<div class="panel-content" hidden={!open}>{@render children()}</div>{/if}
   {#if open && panelClass==='sidebar'}
     <button class="panel-resize" aria-label="Resize Pages" title="Drag to resize Pages, or use the arrow keys"
       onpointerdown={beginResize} onpointermove={resizePanel}
