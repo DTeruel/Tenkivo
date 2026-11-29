@@ -1773,6 +1773,7 @@
     });
     if(choice==='cancel')return false;
     if(choice==='save'){
+      if(action==='exit')showClosing=true;
       await saveFile();
       return !dirty;
     }
@@ -1867,17 +1868,27 @@
     }finally{busy=false;}
   }
   let closingWindow=false;
+  let showClosing=$state(false);
+  let closeQueued=$state(false);
+  $effect(()=>{
+    if(closeQueued && !busy){
+      closeQueued=false;
+      showClosing=false;
+      void exitApp();
+    }
+  });
   async function exitApp(){
     if(busy || closingWindow)return;
     closingWindow=true;
     try{
       if(!await confirmUnsaved('exit'))return;
+      showClosing=true;
       await presence.leave();
       await getCurrentWindow().destroy();
     }catch(error){
       status='Could not close Tenkivo: '+String(error);
       recordError('Close Tenkivo',error);
-    }finally{closingWindow=false;}
+    }finally{closingWindow=false;showClosing=false;}
   }
   let exporter:ExportDialog;
   async function ensureExportSaved(){
@@ -1899,6 +1910,7 @@
     if(!await ensureExportSaved())throw Error(status || 'Unable to save the updated references.');
   }
   function keys(e:KeyboardEvent){
+    if(showClosing && !document.querySelector('dialog[open]')){e.preventDefault();return;}
     const target=e.target as HTMLElement;
     if((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='a'){
       if(target.closest?.('textarea,input:is([type=text],[type=search],[type=url],[type=email],[type=tel],[type=password],:not([type])),[contenteditable]:not([contenteditable=false])'))return;
@@ -2037,7 +2049,7 @@
     const closeListener=isTauri()?getCurrentWindow().onCloseRequested(event=>{
       event.preventDefault();
       if(closingWindow || resolveUnsaved)return;
-      if(busy){status='Wait for the current operation to finish before closing Tenkivo.';return;}
+      if(busy){closeQueued=true;showClosing=true;return;}
       void exitApp();
     }).catch(error=>{recordError('Window close listener',error);return undefined;}):undefined;
     if(!isTauri())window.addEventListener('beforeunload',before);
@@ -2227,6 +2239,9 @@
 {/snippet}
 <svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt')altHeld=false;}} onblur={()=>{altHeld=false;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
 <div class="studio" data-theme={theme} class:launcher={welcome}>
+  {#if showClosing}
+    <div class="closing-overlay" role="status">Closing Tenkivo…</div>
+  {/if}
   {#if welcome}
     <main class="welcome">
       <div class="welcome-head"><h1><img src={tenkivoIcon} alt="" width="48" height="48"/>Tenkivo</h1><div class="app-actions">{@render gitHubAccountButton()}<button title="Settings" aria-label="Settings" onclick={()=>settings.showModal()}>⚙</button>{@render updatesButton()}{@render logsButton()}</div></div>

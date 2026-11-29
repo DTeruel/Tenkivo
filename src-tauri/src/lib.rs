@@ -145,15 +145,20 @@ pub fn run() {
     use crate as documents;
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
+    let window_flags = tauri_plugin_window_state::StateFlags::POSITION
+        | tauri_plugin_window_state::StateFlags::MAXIMIZED
+        | tauri_plugin_window_state::StateFlags::SIZE;
+    #[cfg(desktop)]
     let builder = builder.plugin(
         tauri_plugin_window_state::Builder::default()
-            .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::MAXIMIZED | tauri_plugin_window_state::StateFlags::SIZE)
+            .with_state_flags(window_flags)
+            .skip_initial_state("main")
             .build(),
     );
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
     builder
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Manager;
             let local_data = app.path().local_data_dir()?;
             let session_dir = app.path().app_local_data_dir()?;
@@ -163,7 +168,17 @@ pub fn run() {
 
             // Move the WebView profile before WebView2 opens its storage.
             let config = app.config().app.windows.first().ok_or("Missing main window config")?;
-            let window = tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+            let window_builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+            #[cfg(desktop)]
+            let window_builder = window_builder.visible(false);
+            let window = window_builder.build()?;
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_window_state::WindowExt;
+                if let Err(error) = window.restore_state(window_flags) {
+                    diagnostics::error("Restore window placement", error);
+                }
+            }
             #[cfg(windows)]
             {
                 use webview2_com::{
@@ -197,7 +212,9 @@ pub fn run() {
                     }
                 })?;
             }
-            #[cfg(not(windows))]
+            #[cfg(desktop)]
+            window.show()?;
+            #[cfg(not(desktop))]
             let _ = window;
             Ok(())
         })

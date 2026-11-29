@@ -294,3 +294,4 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .object:has(.object-link) .floating-tags { right:30px; }
 .object.image-mat > img,.pdf-object.image-mat > img { box-sizing:border-box; padding:4px; }
 .background-controls input[type=text]{background:linear-gradient(var(--swatch),var(--swatch)) 5px center/10px 15px no-repeat,var(--paper);padding-left:19px;height:32px;font:11px monospace}
+.closing-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#000b;color:#fff;font-size:18px;font-weight:600;cursor:progress}
