@@ -1312,18 +1312,24 @@
   }
   const searchResults=$derived.by(()=>{
     const query=searchQuery.trim().toLocaleLowerCase();
-    const results:{label:string;detail:string;to:Destination;filtered:boolean}[]=[];
+    const results:{label:string;detail:string;to:Destination;filtered:boolean;path:string}[]=[];
     if(!query)return results;
+    const paths=new Map<string,string>();
+    for(const {p} of treeRows(project.pages)){
+      const parent=p.parentId ? paths.get(p.parentId) : undefined;
+      paths.set(p.id,parent ? parent+' / '+p.name : p.name);
+    }
     for(const p of project.pages){
+      const pagePath=paths.get(p.id)??p.name;
       const pageFiltered=!matchesTags(pageTags.get(p.id)??[],filters);
-      if(p.name.toLocaleLowerCase().includes(query))results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id},filtered:pageFiltered});
+      if(p.name.toLocaleLowerCase().includes(query))results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id},filtered:pageFiltered,path:pagePath});
       for(const o of p.items){
         const index=o.kind==='Note'?o.body.toLocaleLowerCase().indexOf(query):-1;
         const cell=o.tableRows?.flat().find(text=>text.toLocaleLowerCase().includes(query));
         if(o.name.toLocaleLowerCase().includes(query) || index>=0 || cell){
           const excerpt=index>=0?' · '+o.body.slice(Math.max(0,index-24),index+query.length+40):cell?' · '+cell.slice(0,80):'';
           results.push({label:o.name,detail:p.name+' · '+o.kind+excerpt,to:{pageId:p.id,itemId:o.id},
-            filtered:pageFiltered || !matchesTags(itemTags(o,p.id),filters)});
+            filtered:pageFiltered || !matchesTags(itemTags(o,p.id),filters),path:pagePath+' / '+o.name});
         }
       }
     }
@@ -2368,8 +2374,10 @@
         }}/></label>
       <div class="project-search-results">
         {#each searchResults as result}
-          <button class="reference-result" disabled={result.filtered} title={result.filtered?'Hidden by tag filters':undefined}
-            onclick={()=>openSearchResult(result.to)}><strong>{result.label}</strong><small>{result.detail}</small></button>
+          <div class="search-result-row" title={result.filtered ? result.path+'\nHidden by tag filters' : result.path}>
+            <button class="reference-result" disabled={result.filtered}
+              onclick={()=>openSearchResult(result.to)}><strong>{result.label}</strong><small>{result.detail}</small></button>
+          </div>
         {:else}{#if searchQuery.trim()}<small>No matches</small>{/if}{/each}
       </div>
   </DockPanel>

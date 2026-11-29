@@ -266,6 +266,8 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .app-menu .background-picker { margin:0; }
 .app-menu .background-controls button { width:auto; }
 .project-search-results { display:grid; gap:4px; min-height:0; overflow:auto; align-content:start; }
+.search-result-row .reference-result {width:100%}
+.search-result-row .reference-result:disabled {pointer-events:none}
 .reference-result { display:grid; text-align:left; overflow-wrap:anywhere; }
 
 .search-back { align-self:flex-start; }
