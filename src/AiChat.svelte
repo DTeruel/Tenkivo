@@ -5,8 +5,10 @@
   let {identity}:{identity:string}=$props();
   const controller=new AbortController();
   let secret=$state(''),entry=$state(''),draft=$state(''),model=$state(''),error=$state(''),busy=$state(true);
-  let messages=$state<Message[]>([]),models=$state<{id:string;name:string}[]>([]);
-  let end:HTMLElement;
+  type Session={id:string;messages:Message[]};
+  let sessions=$state<Session[]>([]),active=$state(''),expanded=$state<Record<string,boolean>>({});
+  let models=$state<{id:string;name:string}[]>([]);
+  let end=$state<HTMLElement>();
   type Block={label:string;until:number};
   let blocked=$state<Record<string,Block>>({}),cacheKey='';
   function block(id:string,e:ModelUnavailable){
@@ -45,7 +47,8 @@
     void (async()=>{
       try{
         const chat=JSON.parse(localStorage.getItem(storage())??'{}');
-        messages=chat.messages??[];model=chat.model??'';
+        sessions=chat.sessions??(chat.messages?.length?[{id:crypto.randomUUID(),messages:chat.messages}]:[]);
+        model=chat.model??'';
         secret=await savedKey();if(secret)await refresh(secret);
       }catch(e){fail(e);}finally{busy=false;await scroll();}
     })();
@@ -63,13 +66,17 @@
   }
   async function send(){
     if(busy||!model||!draft.trim())return;
-    const outgoing:Message[]=[...messages,{role:'user',text:draft.trim()}];
+    const session=sessions.find(item=>item.id===active);
+    const id=session?.id??crypto.randomUUID();
+    const outgoing:Message[]=[...(session?.messages??[]),{role:'user',text:draft.trim()}];
     busy=true;error='';
     try{
       const text=await reply(secret,model,outgoing,controller.signal);
       if(controller.signal.aborted)return;
-      messages=[...outgoing,{role:'model',text}];draft='';
-      localStorage.setItem(storage(),JSON.stringify({model,messages}));await scroll();
+      const updated={id,messages:[...outgoing,{role:'model' as const,text}]};
+      sessions=session?sessions.map(item=>item.id===id?updated:item):[...sessions,updated];
+      active=id;expanded[id]=true;draft='';
+      localStorage.setItem(storage(),JSON.stringify({model,sessions}));await scroll();
     }catch(e){
       if(e instanceof ModelUnavailable && !controller.signal.aborted){
         const failed=model;
@@ -97,10 +104,18 @@
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}
 <div class="conversation" role="log">
-  {#each messages as message}<article><strong>{message.role==='user'?'You':'Gemini'}</strong><div>{message.text}</div></article>{/each}
-  <span bind:this={end}></span>
+  {#each sessions as session (session.id)}
+    {@const first=session.messages[0]?.text??''}
+    <details bind:open={expanded[session.id]}>
+      <summary title={first}>{first.slice(0,80)}{first.length>80?'…':''}{active===session.id?' · Active':''}</summary>
+      {#each session.messages as message}<article><strong>{message.role==='user'?'You':'Gemini'}</strong><div>{message.text}</div></article>{/each}
+      {#if active===session.id}<span bind:this={end}></span>
+      {:else if secret}<button disabled={busy} onclick={()=>{active=session.id;}}>Continue session</button>{/if}
+    </details>
+  {/each}
 </div>
 {#if secret}
+  {#if active}<button disabled={busy} onclick={()=>{expanded[active]=false;active='';}}>New chat</button>{/if}
   <label>Message<textarea rows="3" placeholder="Ask Gemini…" bind:value={draft} disabled={busy}
     onkeydown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();void send();}}}></textarea></label>
   <small>Google receives this conversation when you send a message.</small>
@@ -110,6 +125,8 @@
 <style>
   .conversation {flex:1;overflow:auto;min-height:2em}
   article {margin:.8em 0;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+  details {padding:.5em;border-bottom:1px solid var(--line)}
+  summary {cursor:pointer;overflow-wrap:anywhere}
   .actions {display:flex;gap:6px;flex-wrap:wrap}
   p {margin:0}
 </style>
