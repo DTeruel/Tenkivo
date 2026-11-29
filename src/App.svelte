@@ -1558,7 +1558,7 @@
   let stroke=$state<(BrushStroke & {pointer:number})>();
   let draftStrokes=$state<BrushStroke[]>([]);
   function stopDrawing(){drawingMode=false;stroke=undefined;draftStrokes=[];}
-  function acceptDrawing(continueDrawing:boolean){
+  function acceptDrawing(){
     if(!drawingMode || !editing)return;
     const strokes=$state.snapshot(draftStrokes);
     if(stroke){
@@ -1580,8 +1580,7 @@
       }))}});
       if(object)object.parent=board.items.find(f=>f.kind==='Frame' && contains(f,object))?.id;
     }
-    draftStrokes=[];stroke=undefined;
-    if(!continueDrawing)stopDrawing();
+    stopDrawing();
   }
   function extendStroke(e:PointerEvent){
     if(!stroke || stroke.pointer!==e.pointerId)return;
@@ -1910,7 +1909,7 @@
     if(drawingMode && !document.querySelector('dialog[open]')){
       if(e.key==='Escape'){e.preventDefault();stopDrawing();menu=undefined;return;}
       if(e.key==='Enter' && !e.ctrlKey && !e.metaKey && !e.altKey){
-        e.preventDefault();if(!e.repeat)acceptDrawing(true);return;
+        e.preventDefault();if(!e.repeat)acceptDrawing();return;
       }
     }
     if(e.key==='Escape' && (menu || fileMenu?.open || githubMenu?.open)){
@@ -2389,7 +2388,7 @@
         <div class="drawing-toolbar" role="group" aria-label="Drawing tools">
           <label>Color <input type="color" bind:value={brushColor}/></label>
           <label>Size <input type="range" min="1" max="32" bind:value={brushSize}/><output>{brushSize}</output></label>
-          <button onclick={()=>acceptDrawing(false)}>Done</button>
+          <button onclick={acceptDrawing}>Done</button>
           <button onclick={stopDrawing}>Cancel <kbd>Esc</kbd></button>
         </div>
       {/if}

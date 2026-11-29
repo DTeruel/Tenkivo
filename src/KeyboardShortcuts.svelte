@@ -31,7 +31,7 @@
       {action:'Connect canvas objects',keys:['Alt + drag between ports']},
     ]},
     {title:'Drawing',shortcuts:[
-      {action:'Finish drawing and start another',keys:['Enter']},
+      {action:'Finish drawing and exit drawing mode',keys:['Enter']},
       {action:'Cancel current drawing',keys:['Esc']},
     ]},
   ];
