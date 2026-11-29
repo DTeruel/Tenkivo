@@ -7,6 +7,7 @@
   let secret=$state(''),entry=$state(''),draft=$state(''),model=$state(''),error=$state(''),busy=$state(true);
   type Session={id:string;messages:Message[]};
   let sessions=$state<Session[]>([]),active=$state(''),expanded=$state<Record<string,boolean>>({});
+  let pending=$state<AbortController>();
   let models=$state<{id:string;name:string}[]>([]);
   let end=$state<HTMLElement>();
   type Block={label:string;until:number};
@@ -53,7 +54,7 @@
       }catch(e){fail(e);}finally{busy=false;await scroll();}
     })();
     const timer=setInterval(()=>{if(!busy)expire();},1000);
-    return ()=>{clearInterval(timer);controller.abort();};
+    return ()=>{clearInterval(timer);controller.abort();pending?.abort();};
   });
   async function scroll(){await tick();end?.scrollIntoView({block:'nearest'});}
   async function connect(){
@@ -69,15 +70,18 @@
     const session=sessions.find(item=>item.id===active);
     const id=session?.id??crypto.randomUUID();
     const outgoing:Message[]=[...(session?.messages??[]),{role:'user',text:draft.trim()}];
+    const request=new AbortController();
+    pending=request;
     busy=true;error='';
     try{
-      const text=await reply(secret,model,outgoing,controller.signal);
-      if(controller.signal.aborted)return;
+      const text=await reply(secret,model,outgoing,request.signal);
+      if(request.signal.aborted || controller.signal.aborted)return;
       const updated={id,messages:[...outgoing,{role:'model' as const,text}]};
       sessions=session?sessions.map(item=>item.id===id?updated:item):[...sessions,updated];
-      active=id;expanded[id]=true;draft='';
+      active=id;expanded[id+':'+(outgoing.length-1)]=true;draft='';
       localStorage.setItem(storage(),JSON.stringify({model,sessions}));await scroll();
     }catch(e){
+      if(request.signal.aborted || controller.signal.aborted)return;
       if(e instanceof ModelUnavailable && !controller.signal.aborted){
         const failed=model;
         block(failed,e);
@@ -85,7 +89,7 @@
         model=[...models.slice(index+1),...models.slice(0,index)].find(m=>!blocked[m.id])?.id??'';
         fail(new Error(e.label+'. '+(model?'Another model is selected. Send again to use it.':'No models are available right now.')));
       }else fail(e);
-    }finally{busy=false;}
+    }finally{pending=undefined;busy=false;}
   }
 </script>
 
@@ -108,21 +112,30 @@
 {#if error}<p role="alert">{error}</p>{/if}
 <div class="conversation" role="log">
   {#each sessions as session (session.id)}
-    {@const first=session.messages[0]?.text??''}
-    <details bind:open={expanded[session.id]}>
-      <summary title={first}>{first.slice(0,80)}{first.length>80?'…':''}{active===session.id?' · Active':''}</summary>
-      {#each session.messages as message}<article><strong>{message.role==='user'?'You':'Gemini'}</strong><div>{message.text}</div></article>{/each}
+    <section class="session" aria-label="Chat session">
+      {#each session.messages as message,index}
+        {#if message.role==='user'}
+          {@const answer=session.messages[index+1]}
+          <details bind:open={expanded[session.id+':'+index]}>
+            <summary title={message.text}>{message.text.slice(0,80)}{message.text.length>80?'…':''}</summary>
+            <article><strong>You</strong><div>{message.text}</div></article>
+            {#if answer?.role==='model'}<article><strong>Gemini</strong><div>{answer.text}</div></article>{/if}
+          </details>
+        {/if}
+      {/each}
       {#if active===session.id}<span bind:this={end}></span>
       {:else if secret}<button disabled={busy} onclick={()=>{active=session.id;}}>Continue session</button>{/if}
-    </details>
+    </section>
   {/each}
 </div>
 {#if secret}
-  {#if active}<button disabled={busy} onclick={()=>{expanded[active]=false;active='';}}>New chat</button>{/if}
+  {#if active}<button disabled={busy} onclick={()=>{active='';}}>New chat</button>{/if}
   <label>Message<textarea rows="3" placeholder="Ask Gemini…" bind:value={draft} disabled={busy}
     onkeydown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();void send();}}}></textarea></label>
-  <small>Google receives this conversation when you send a message.</small>
-  <button disabled={busy||!model||!draft.trim()} onclick={send}>{busy?'Working…':'Send'}</button>
+  <div class="composer-actions">
+    <button disabled={busy||!model||!draft.trim()} onclick={send}>{pending?'Working…':'Send'}</button>
+    {#if pending}<button onclick={()=>pending?.abort()}>Cancel</button>{/if}
+  </div>
 {/if}
 
 <style>
@@ -130,6 +143,9 @@
   article {margin:.8em 0;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
   details {padding:.5em;border-bottom:1px solid var(--line)}
   summary {cursor:pointer;overflow-wrap:anywhere}
+  .session + .session {margin-top:.65em;border-top:1px solid var(--line)}
+  .composer-actions {display:flex;gap:6px}
+  .composer-actions button {border-color:var(--line);background:var(--paper)}
   .actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:4px}
   .actions button {min-width:0;padding:5px 3px;border-color:var(--line);background:var(--paper);font-size:.85em;overflow-wrap:anywhere}
   .actions button:hover:not(:disabled) {background:var(--wash)}
