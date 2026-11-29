@@ -1665,9 +1665,9 @@
   async function activate(o:Item,event:MouseEvent) {
     const target=event.target as Element;
     if(target.closest('input,textarea,[contenteditable],audio,video'))return;
-    if(editing && o.kind==='Note' && target.closest('.caption')){
+    if(editing && target.closest('.caption')){
       ids=[o.id];inline='';titleDraft=o.name;titleId=o.id;await tick();
-      const field=viewport.querySelector<HTMLInputElement>('.note-title');field?.focus();field?.select();return;
+      const field=viewport.querySelector<HTMLInputElement>('.object-title-input');field?.focus();field?.select();return;
     }
     if(editing && o.kind==='Frame'){ids=[o.id];frameOnly=frameOnly===o.id?'':o.id;return;}
     if(o.attachment || o.url){await openResource(o);return;}
@@ -1921,7 +1921,7 @@
     }
     if(e.key==='Escape' && historyMenu?.open){historyMenu.open=false;historyMenu.querySelector('summary')?.focus();return;}
     if(document.querySelector('dialog[open]'))return;
-    if((e.target as HTMLElement).closest?.('.note-title')){
+    if((e.target as HTMLElement).closest?.('.object-title-input')){
       if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s' && active){
         e.preventDefault();finishTitle(active,true);void saveFile();
       }
@@ -2403,7 +2403,7 @@
           <div data-id={o.id} class="object" class:drawing-object={o.kind==='Drawing'} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} class:selected={ids.includes(o.id)} oncontextmenu={e=>{focusArea='canvas';context(e,undefined,o);}} style:left={o.x+'px'} style:top={o.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'} style:transform={'rotate('+(o.rotation??0)+'deg)'} style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} ondblclick={e=>activate(o,e)}>
             {#if o.kind==='Image' && o.attachment}<AttachmentImage project={path} attachment={o.attachment} name={o.name}/>{:else if o.kind==='Image'}<img draggable="false" src={o.source} alt={o.name} decoding="async"/>{/if}
             {#if o.drawing}<DrawingStroke drawing={o.drawing}/>{/if}
-            {#if o.kind!=='Drawing' && (o.kind!=='Image' || o.showTitle!==false)}<div class="caption"><span class="caption-title">{#if editing && titleId===o.id}<input class="note-title" aria-label="Note title" bind:value={titleDraft}
+            {#if o.kind!=='Drawing' && (o.kind!=='Image' || o.showTitle!==false)}<div class="caption"><span class="caption-title">{#if editing && titleId===o.id}<input class="object-title-input" aria-label="Object title" bind:value={titleDraft}
               onblur={()=>finishTitle(o,true)} onkeydown={e=>{if(e.key==='Enter' || e.key==='Escape'){e.preventDefault();e.stopPropagation();finishTitle(o,e.key==='Enter');}}}/>
               {:else}{#if o.kind==='Frame'}▣　{:else if o.kind==='Page link'}↗　{/if}{o.name}{/if}</span>{#if editing && active?.id===o.id && frameOnly===o.id}<small>Frame only</small>{/if}{@render tagDots(itemTags(o))}</div>
             {:else}{@render tagDots(itemTags(o),true)}{/if}
