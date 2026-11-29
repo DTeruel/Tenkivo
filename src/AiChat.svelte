@@ -1,19 +1,45 @@
 <script lang="ts">
   import {onMount,tick} from 'svelte';
-  import {savedKey,rememberKey,disconnect,listModels,reply,type Message} from './gemini';
+  import {savedKey,rememberKey,disconnect,listModels,reply,checkModel,ModelUnavailable,type Message} from './gemini';
   import {invoke,recordError} from './diagnostics.svelte';
   let {identity}:{identity:string}=$props();
   const controller=new AbortController();
   let secret=$state(''),entry=$state(''),draft=$state(''),model=$state(''),error=$state(''),busy=$state(true);
   let messages=$state<Message[]>([]),models=$state<{id:string;name:string}[]>([]);
   let end:HTMLElement;
+  type Block={label:string;until:number};
+  let blocked=$state<Record<string,Block>>({}),cacheKey='';
+  function block(id:string,e:ModelUnavailable){
+    blocked={...blocked,[id]:{label:e.label,until:e.until}};
+    localStorage.setItem(cacheKey,JSON.stringify(blocked));
+  }
+  function selectAvailable(){
+    if(models.some(m=>m.id===model && !blocked[m.id]))return;
+    model=models.find(m=>!blocked[m.id])?.id??'';
+  }
+  function expire(){
+    for(const [id,reason] of Object.entries(blocked))if(reason.until<=Date.now())delete blocked[id];
+    selectAvailable();
+  }
   const storage=()=> 'tenkivo-ai-chat:'+identity;
   function fail(e:unknown){if(!controller.signal.aborted){error=String(e);recordError('AI Chat',error);}}
   async function refresh(key:string){
     const choices=await listModels(key,controller.signal);
-    if(!choices.length)throw Error('No compatible Gemini chat models were found.');
     models=choices;
-    if(!choices.some(m=>m.id===model))model=choices[0].id;
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key)));
+    cacheKey='tenkivo-ai-availability:'+Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+    blocked=JSON.parse(localStorage.getItem(cacheKey)??'{}');
+    expire();
+    if(!choices.length)throw Error('No compatible Gemini chat models were found.');
+    await Promise.all(choices.filter(m=>m.canCount && !blocked[m.id]).map(async m=>{
+      try{await checkModel(key,m.id,controller.signal);}
+      catch(e){
+        if(controller.signal.aborted)return;
+        if(e instanceof ModelUnavailable && e.label!=='Rate limited')block(m.id,e);
+        else recordError('AI Chat model check ('+m.name+')',e);
+      }
+    }));
+    selectAvailable();
   }
   onMount(()=>{
     void (async()=>{
@@ -23,7 +49,8 @@
         secret=await savedKey();if(secret)await refresh(secret);
       }catch(e){fail(e);}finally{busy=false;await scroll();}
     })();
-    return ()=>controller.abort();
+    const timer=setInterval(()=>{if(!busy)expire();},1000);
+    return ()=>{clearInterval(timer);controller.abort();};
   });
   async function scroll(){await tick();end?.scrollIntoView({block:'nearest'});}
   async function connect(){
@@ -43,7 +70,15 @@
       if(controller.signal.aborted)return;
       messages=[...outgoing,{role:'model',text}];draft='';
       localStorage.setItem(storage(),JSON.stringify({model,messages}));await scroll();
-    }catch(e){fail(e);}finally{busy=false;}
+    }catch(e){
+      if(e instanceof ModelUnavailable && !controller.signal.aborted){
+        const failed=model;
+        block(failed,e);
+        const index=models.findIndex(m=>m.id===failed);
+        model=[...models.slice(index+1),...models.slice(0,index)].find(m=>!blocked[m.id])?.id??'';
+        fail(new Error(e.label+'. '+(model?'Another model is selected. Send again to use it.':'No models are available right now.')));
+      }else fail(e);
+    }finally{busy=false;}
   }
 </script>
 
@@ -53,7 +88,11 @@
   <label>API key<input type="password" autocomplete="off" bind:value={entry}/></label>
   <button disabled={busy||!entry.trim()} onclick={connect}>Connect</button>
 {:else}
-  <label>Gemini model<select disabled={busy} bind:value={model}>{#each models as m}<option value={m.id}>{m.name}</option>{/each}</select></label>
+  <label>Gemini model<select disabled={busy} bind:value={model}>
+    {#if !model}<option value="">No model available</option>{/if}
+    {#each models as m}<option value={m.id} disabled={!!blocked[m.id]}>{m.name}{blocked[m.id]?' · '+blocked[m.id].label:''}</option>{/each}
+  </select></label>
+  <button onclick={()=>invoke('open_web',{url:'https://aistudio.google.com/rate-limit'}).catch(fail)}>View usage and limits ↗</button>
   <div class="actions"><button disabled={busy} onclick={connect}>Refresh models</button><button disabled={busy} onclick={logout}>Disconnect</button></div>
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}
