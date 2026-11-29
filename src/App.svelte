@@ -1899,6 +1899,16 @@
     if(!await ensureExportSaved())throw Error(status || 'Unable to save the updated references.');
   }
   function keys(e:KeyboardEvent){
+    const target=e.target as HTMLElement;
+    if((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='a'){
+      if(target.closest?.('textarea,input:is([type=text],[type=search],[type=url],[type=email],[type=tel],[type=password],:not([type])),[contenteditable]:not([contenteditable=false])'))return;
+      e.preventDefault();
+      if(!welcome && !folderIndex && !drawingMode && !document.querySelector('dialog[open]')){
+        selectedConnection='';frameOnly='';focusArea='canvas';
+        ids=board.items.filter(object=>matchesTags(itemTags(object),filters)).map(object=>object.id);
+      }
+      return;
+    }
     if(e.key==='Alt' && !welcome && editing && !drawingMode && !document.querySelector('dialog[open]')){
       e.preventDefault();altHeld=true;return;
     }
@@ -1909,6 +1919,7 @@
     if(drawingMode && !document.querySelector('dialog[open]')){
       if(e.key==='Escape'){e.preventDefault();stopDrawing();menu=undefined;return;}
       if(e.key==='Enter' && !e.ctrlKey && !e.metaKey && !e.altKey){
+        if(target.closest?.('.background-options'))return;
         e.preventDefault();if(!e.repeat)acceptDrawing();return;
       }
     }
@@ -2386,7 +2397,11 @@
       {#if drawingMode}
         <div class="drawing-input"></div>
         <div class="drawing-toolbar" role="group" aria-label="Drawing tools">
-          <label>Color <input type="color" bind:value={brushColor}/></label>
+          <button type="button" class="drawing-color-trigger" popovertarget="drawing-color"
+            onclick={event=>positionColorPopup(event,'drawing-color')}>
+            <span class="background-sample" style:--swatch={brushColor} aria-hidden="true"></span>Color
+          </button>
+          {@render colorPopup('drawing-color',brushColor,false,value=>brushColor=value)}
           <label>Size <input type="range" min="1" max="32" bind:value={brushSize}/><output>{brushSize}</output></label>
           <button onclick={acceptDrawing}>Done</button>
           <button onclick={stopDrawing}>Cancel <kbd>Esc</kbd></button>

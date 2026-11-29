@@ -199,10 +199,9 @@ header nav {display:flex;align-items:center;gap:4px}
 .drawing-input {position:absolute;inset:0;z-index:5;cursor:crosshair}
 .drawing-preview {position:absolute;top:0;left:0;width:1px;height:1px;z-index:8;pointer-events:none}
 .drawing-toolbar {position:absolute;top:10px;left:10px;z-index:7;display:flex;align-items:center;gap:8px;padding:4px 8px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
-.drawing-toolbar label {display:flex;align-items:center;margin:0}
-.drawing-toolbar input {width:auto}
-.drawing-toolbar input[type=color] {width:28px;height:25px;padding:2px}
-.drawing-toolbar input[type=range] {max-width:90px;padding:0}
+.drawing-toolbar > label {display:flex;align-items:center;margin:0}
+.drawing-toolbar > label > input[type=range] {width:auto;max-width:90px;padding:0}
+.drawing-color-trigger {display:flex;align-items:center;gap:6px}
 .canvas-connections,.pdf-connections {position:absolute;top:0;left:0;overflow:visible;pointer-events:none;z-index:4}
 .connection-line {stroke:#5e91ce;stroke-width:2;vector-effect:non-scaling-stroke;fill:none}
 .connection-line.chosen {stroke:#3989e8;stroke-width:3}
