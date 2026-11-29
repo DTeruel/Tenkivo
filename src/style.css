@@ -300,3 +300,4 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .recent-project{flex-wrap:wrap}.recent-project-actions{display:flex;gap:6px;flex-basis:100%;justify-content:flex-end}.recent-project-actions button,.recent-project-actions button:first-child{flex:none;border:1px solid var(--line);font-size:12px}
 .workspace aside.ai-chat:not(.collapsed){width:clamp(230px,23vw,350px)} .ai-chat .panel-content{display:flex;flex-direction:column;gap:9px;flex:1;min-height:0}
 .ai-chat .panel-content[hidden]{display:none}
+.ai-images .panel-content[hidden]{display:none}.workspace aside.ai-images:not(.collapsed){width:clamp(230px,23vw,350px)}

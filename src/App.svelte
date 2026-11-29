@@ -5,6 +5,7 @@
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
   import TableEditor from './TableEditor.svelte';
+  import AiImages from './AiImages.svelte';
   import AiChat from './AiChat.svelte';
   import DockPanel from './DockPanel.svelte';
   import type { DockId } from './DockPanel.svelte';
@@ -252,7 +253,7 @@
   }
   const snapKeys=['move','resize','rotate'] as const;
   let pagesSide=$state(localStorage.getItem('pages-side')??'left'), inspectorSide=$state(localStorage.getItem('inspector-side')??'right');
-  const defaultDockOrder:DockId[]=['sidebar','search-panel','inspector','ai-chat'];
+  const defaultDockOrder:DockId[]=['sidebar','search-panel','inspector','ai-chat','ai-images'];
   const savedDockOrder=localStorage.getItem('dock-order')?.split(',')??[];
   let dockOrder=$state.raw<DockId[]>([
     ...new Set([...savedDockOrder,...defaultDockOrder].filter((id):id is DockId=>defaultDockOrder.includes(id as DockId)))
@@ -1307,6 +1308,9 @@
   let searchQuery=$state('');
   let searchType=$state<'all'|'pages'|'folders'|'objects'>('all');
   let searchOpen=$state(false);
+  let imagesOpen=$state(localStorage.getItem('ai-images-open')==='true');
+  let imagesSide=$state(localStorage.getItem('ai-images-side')==='left'?'left':'right');
+  $effect(()=>{localStorage.setItem('ai-images-open',String(imagesOpen));localStorage.setItem('ai-images-side',imagesSide);});
   let aiOpen=$state(localStorage.getItem('ai-open')==='true');
   let aiSide=$state(localStorage.getItem('ai-side')==='left'?'left':'right');
   $effect(()=>{localStorage.setItem('ai-open',String(aiOpen));localStorage.setItem('ai-side',aiSide);});
@@ -2426,6 +2430,17 @@
     <button class="mode-switch" class:edit={editing} class:read-mode={!editing} onclick={toggleEdit} title={editing?'Switch to read mode (E)':'Enable editing (E)'}>{#if !editing}<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg>{/if}{editing?'Editing · '+(editor?.name??''):'Read mode'}</button>
   </div>
   <div class="workspace">
+  <DockPanel name="AI Image Generator" panelClass="ai-images" rank={dockOrder.indexOf('ai-images')} onreorder={reorderDock} bind:side={imagesSide} bind:open={imagesOpen}>
+    {#key projectViewKey()}
+      <AiImages enabled={editing && !folderIndex} destination={()=>{const page=board;
+        return (source,name,w,h)=>{
+          if(page!==board || !editing || folderIndex)return false;
+          const size=Math.min(360,w);
+          return !!add('Image',{source,name,w:size,h:size*h/w+32});
+        };
+      }}/>
+    {/key}
+  </DockPanel>
   <DockPanel name="AI Chat" panelClass="ai-chat" rank={dockOrder.indexOf('ai-chat')} onreorder={reorderDock} bind:side={aiSide} bind:open={aiOpen}>
     {#key projectViewKey()}<AiChat identity={projectViewKey()}/>{/key}
   </DockPanel>

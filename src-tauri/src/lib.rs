@@ -1,4 +1,28 @@
 use std::{fs, io::Write, path::Path};
+#[tauri::command]
+async fn generate_cloudflare_image(account: String, token: String, prompt: String) -> Result<String, String> {
+    if account.len() != 32 || !account.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Enter a valid Cloudflare account ID.".into());
+    }
+    let url = format!("https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell");
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+    let response = client.post(url).bearer_auth(token).json(&serde_json::json!({"prompt":prompt}))
+        .send().await.map_err(|_| "Could not reach Cloudflare. Check your connection and try again.")?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 | 403 => "Access denied. Check the account ID and Workers AI token permissions.".into(),
+            429 => "Cloudflare quota or rate limit reached. Try again later.".into(),
+            _ => format!("Cloudflare returned HTTP {status}. Check your account and model access."),
+        });
+    }
+    let json: serde_json::Value = response.json().await.map_err(|_| "Unexpected Cloudflare response.")?;
+    let image = json.pointer("/result/image").and_then(|v| v.as_str()).filter(|v| !v.is_empty())
+        .ok_or("Cloudflare returned no image.")?;
+    Ok(format!("data:image/jpeg;base64,{image}"))
+}
+
 mod app_data;
 mod attachments;
 mod diagnostics;
@@ -227,6 +251,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            generate_cloudflare_image,
             diagnostics::take_native_diagnostics,
             online::github_client_id,
             online::online_sign_in,

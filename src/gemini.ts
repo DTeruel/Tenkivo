@@ -2,7 +2,7 @@ const endpoint='https://generativelanguage.googleapis.com/v1beta/';
 export type Message={role:'user'|'model';text:string};
 type Credential={key:CryptoKey;iv:Uint8Array<ArrayBuffer>;value:ArrayBuffer};
 
-async function account(action:'read'|'write'|'clear',credential?:Credential):Promise<Credential|undefined>{
+async function account(action:'read'|'write'|'clear',credential?:Credential,provider='studio'):Promise<Credential|undefined>{
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{
     const request=indexedDB.open('tenkivo-ai',1);
     request.onupgradeneeded=()=>request.result.createObjectStore('account');
@@ -13,23 +13,23 @@ async function account(action:'read'|'write'|'clear',credential?:Credential):Pro
     return await new Promise<Credential|undefined>((resolve,reject)=>{
       const tx=db.transaction('account',action==='read'?'readonly':'readwrite');
       const store=tx.objectStore('account');
-      const request=action==='read'?store.get('studio'):action==='clear'?store.delete('studio'):store.put(credential,'studio');
+      const request=action==='read'?store.get(provider):action==='clear'?store.delete(provider):store.put(credential,provider);
       tx.oncomplete=()=>resolve(action==='read'?request.result:undefined);
       tx.onabort=()=>reject(tx.error??new Error('Could not access the saved connection.'));
     });
   }finally{db.close();}
 }
-export async function savedKey(){
-  const entry=await account('read');
+export async function savedKey(provider='studio'){
+  const entry=await account('read',undefined,provider);
   return entry?new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:entry.iv},entry.key,entry.value)):'';
 }
-export async function rememberKey(secret:string){
+export async function rememberKey(secret:string,provider='studio'){
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const value=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(secret));
-  await account('write',{key,iv,value});
+  await account('write',{key,iv,value},provider);
 }
-export const disconnect=()=>account('clear');
+export const disconnect=(provider='studio')=>account('clear',undefined,provider);
 export class ModelUnavailable extends Error {
   constructor(public label:string,public until:number){super(label);}
 }

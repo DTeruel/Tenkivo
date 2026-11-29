@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type DockId='sidebar'|'inspector'|'search-panel'|'ai-chat';
+  export type DockId='sidebar'|'inspector'|'search-panel'|'ai-chat'|'ai-images';
 </script>
 
 <script lang="ts">
@@ -11,7 +11,7 @@
   } = $props();
   let panel:HTMLElement;
   let chatMounted=$state(false);
-  $effect(()=>{if(panelClass==='ai-chat' && open)chatMounted=true;});
+  $effect(()=>{if((panelClass==='ai-chat' || panelClass==='ai-images') && open)chatMounted=true;});
   const minWidth=170, maxWidth=640;
   function widthKey(){return panelClass==='sidebar'?'studio-pages-width':'studio-'+panelClass+'-width';}
   let preferredWidth=$state(Number(localStorage.getItem(widthKey())) || 0);
