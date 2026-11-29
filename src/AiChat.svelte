@@ -124,7 +124,7 @@
         {/if}
       {/each}
       {#if active===session.id}<span bind:this={end}></span>
-      {:else if secret}<button disabled={busy} onclick={()=>{active=session.id;}}>Continue session</button>{/if}
+      {:else if secret}<button class="continue-session" disabled={busy} onclick={()=>{active=session.id;}}>Continue session</button>{/if}
     </section>
   {/each}
 </div>
@@ -145,7 +145,9 @@
   summary {cursor:pointer;overflow-wrap:anywhere}
   .session + .session {margin-top:.65em;border-top:1px solid var(--line)}
   .composer-actions {display:flex;gap:6px}
-  .composer-actions button {border-color:var(--line);background:var(--paper)}
+  .composer-actions button,.continue-session {border-color:var(--line);background:var(--paper)}
+  .continue-session {margin-top:6px}
+  .continue-session:hover:not(:disabled) {background:var(--wash)}
   .actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:4px}
   .actions button {min-width:0;padding:5px 3px;border-color:var(--line);background:var(--paper);font-size:.85em;overflow-wrap:anywhere}
   .actions button:hover:not(:disabled) {background:var(--wash)}
