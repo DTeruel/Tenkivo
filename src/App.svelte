@@ -2468,7 +2468,7 @@
     {#if draggingPage}<button class="root-drop" ondragover={e=>e.preventDefault()} ondrop={e=>movePage(e)}>Move to project root</button>{/if}
     </div>
     <details class="page-trash"><summary><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 9v9m4-9v9"/></svg>Trash ({project.trash?.length??0})</summary>
-      <div>{#each project.trash??[] as p}<button disabled={!editing} onclick={()=>restorePage(p)}>Restore {p.name}</button>{:else}<small>Trash is empty.</small>{/each}</div>
+      <div>{#each project.trash??[] as p}<button disabled={!editing} onclick={()=>restorePage(p)}>Restore: {p.name}</button>{:else}<small>Trash is empty.</small>{/each}</div>
       {#if project.trash?.length}
         <button class="empty-trash" disabled={!editing} onclick={()=>ask('Empty trash')}>Empty trash…</button>
       {/if}
