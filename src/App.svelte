@@ -3,6 +3,7 @@
   import {connectionPath,portPosition,portSides} from './connections';
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
   import DrawingStroke from './DrawingStroke.svelte';
+  import ColorDiagram from './ColorDiagram.svelte';
   import TableEditor from './TableEditor.svelte';
   import DockPanel from './DockPanel.svelte';
   import type { DockId } from './DockPanel.svelte';
@@ -944,7 +945,7 @@
     const anchor=(event.currentTarget as HTMLElement).getBoundingClientRect();
     if(!popup)return;
     popup.style.left=Math.max(8,Math.min(anchor.left,window.innerWidth-218))+'px';
-    const below=anchor.bottom+154<=window.innerHeight || anchor.top<154;
+    const below=anchor.bottom+275<=window.innerHeight || anchor.top<275;
     popup.style.top=below?anchor.bottom+4+'px':'auto';
     popup.style.bottom=below?'auto':window.innerHeight-anchor.top+4+'px';
   }
@@ -2135,6 +2136,7 @@
           {disabled} style:--swatch={preset} onclick={()=>apply(preset)}></button>
       {/each}
     </div>
+    <ColorDiagram {color} {disabled} {apply}/>
     <div class="background-controls">
       <label>Custom color<input type="text" {disabled} value={color} maxlength="7" aria-label="Custom hex color" style:--swatch={color}
         oninput={event=>{const value=event.currentTarget.value;if(/^#[0-9a-f]{6}$/i.test(value))preview?.(value);}}
