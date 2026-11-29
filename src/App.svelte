@@ -310,7 +310,26 @@
   }
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
-  function resetViews(){folderCanvas='';searchQuery='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];ids=[];menu=undefined;projectGeneration++;}
+  function resetViews(){folderCanvas='';searchQuery='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
+  function projectViewKey(){
+    const identity=onlineProject
+      ? ['online',onlineProject.repo.toLowerCase(),onlineProject.branch]
+      : path ? ['local',path] : ['document',project.pages[0]?.id];
+    return 'tenkivo-project-view:'+JSON.stringify(identity);
+  }
+  function saveProjectView(){
+    try{localStorage.setItem(projectViewKey(),JSON.stringify({filters,collapsed:[...collapsedBranches]}));}
+    catch(error){recordError('Save project view',error);}
+  }
+  function restoreProjectView(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(projectViewKey())??'null');
+      if(Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
+      if(Array.isArray(saved?.collapsed)){
+        collapsedBranches=new Set(project.pages.filter(page=>saved.collapsed.includes(page.id)).map(page=>page.id));
+      }
+    }catch(error){recordError('Restore project view',error);}
+  }
   function rememberView(){if(cursor>=0)history[cursor]=view();}
   function travel(step:number){
     if(historyMenu)historyMenu.open=false;
@@ -318,7 +337,7 @@
     stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesTags(itemTags(o),filters))));
     inline='';range=undefined;gesture=undefined;liveBox=undefined;drag=undefined;marquee=undefined;menu=undefined;
   }
-  function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesTags(itemTags(o),next)).map(o=>o.id);}
+  function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesTags(itemTags(o),next)).map(o=>o.id);saveProjectView();}
   function context(e:MouseEvent,p?:Page,o?:Item){e.preventDefault();e.stopPropagation();selectedConnection='';if(o && !ids.includes(o.id))ids=[o.id];menu={x:Math.min(e.clientX,innerWidth-190),y:Math.min(e.clientY,innerHeight-260),item:o,page:p};}
   function removeObjects(selection=ids){
     if(!editing || !selection.length)return;
@@ -650,6 +669,7 @@
         const snapshot=snapshotForSave(true);
         const saved=await invoke<{sha:string;branch:string}>('online_save',{repo,branch:null,sha:null,document:snapshot.raw});
         onlineProject={repo,...saved,writable:true};path='';
+        saveProjectView();
         rememberOnlineProject(onlineProject);
         if(editing && onlineIdentity)editorId=onlineIdentity.id;
         acceptSaved(snapshot);
@@ -695,6 +715,7 @@
           acceptSaved(snapshot);
         }
         path=destination;onlineProject=undefined;rememberProject(destination);
+        saveProjectView();
         status='Project saved locally';
       }
     }catch(error){recordError('Save as local',error);status=String(error);}
@@ -1137,6 +1158,7 @@
     const next=new Set(collapsedBranches);
     if(!next.delete(id))next.add(id);
     collapsedBranches=next;
+    saveProjectView();
   }
   let folderCanvas=$state('');
   const folderIndex=$derived(!!board?.folder && folderCanvas!==current);
@@ -1799,7 +1821,7 @@
     if(remote)checkOnlineAttachments(data);
     project=data;path=location;onlineProject=remote;welcome=false;
     if(remote)rememberOnlineProject(remote);else rememberProject(location);
-    dirty=false;editorId='';editing=false;resetViews();await navigate(project.pages[0]);resetEdits(true);status='Project opened';
+    dirty=false;editorId='';editing=false;resetViews();restoreProjectView();await navigate(project.pages[0]);resetEdits(true);status='Project opened';
     openingEditPending=projectOpeningMode==='edit' && !openNextProjectInReadMode;
     openNextProjectInReadMode=false;
     applyProjectOpeningMode();
@@ -1835,7 +1857,7 @@
       if(remote){
         const {sha}=await invoke<{sha:string}>('online_save',{repo:remote.repo,branch:remote.branch,sha:remote.sha,document:raw});
         onlineProject={...remote,sha};
-      }else if(location){await invoke('save_project',{path:location,document:raw});path=location;rememberProject(location);}
+      }else if(location){await invoke('save_project',{path:location,document:raw});path=location;rememberProject(location);saveProjectView();}
       else{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([raw]));a.href=url;a.download=project.name+'.tkv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
       acceptSaved(snapshot);
       status=remote?'Project saved to GitHub':'Project saved';
