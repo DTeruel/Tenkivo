@@ -36,7 +36,7 @@ header nav{margin-left:0}.settings-button{margin-left:auto}
 .panel-grip{flex:1;justify-content:flex-start;gap:7px;padding:4px;cursor:grab;touch-action:none;user-select:none;font-size:12px;font-weight:600}
 .panel-grip:active{cursor:grabbing}.grip-dots{width:7px;height:12px;background:radial-gradient(circle,currentColor 1px,transparent 1.2px) 0 0/4px 4px;opacity:.65}
 .panel-fold{width:24px;height:24px;padding:0}.panel-content{padding:12px 15px;min-height:0;overflow:auto;flex:1}.sidebar .panel-content{display:flex;flex-direction:column}
-.workspace aside.collapsed{width:32px}.collapsed .panel-head{flex-direction:column-reverse;padding:6px 2px;gap:8px;border:0}.collapsed .panel-grip{writing-mode:vertical-rl;letter-spacing:.04em;padding:6px 2px}
+.workspace aside.collapsed{width:32px}.collapsed .panel-head{flex-direction:column-reverse;padding:6px 2px;gap:8px;border:0}.collapsed .panel-grip{writing-mode:vertical-rl;white-space:nowrap;letter-spacing:.04em;padding:6px 2px}
 .dock-target{position:absolute;z-index:8;top:0;bottom:0;width:min(25%,250px);pointer-events:none;display:grid;place-items:center;background:color-mix(in srgb,var(--panel) 87%,transparent);border:1px dashed var(--muted);color:var(--ink);font-weight:600}
 .dock-target.left{left:0}.dock-target.right{right:0}.dock-target.over{border:2px solid var(--accent);background:color-mix(in srgb,var(--wash) 93%,transparent)}
 .dock-insertion{position:absolute;inset-block:0;width:3px;transform:translateX(-50%);background:var(--accent);z-index:9;pointer-events:none}
