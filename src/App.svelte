@@ -1305,6 +1305,7 @@
     return o.link ?? (o.kind==='Page link' && o.target ? {pageId:o.target} : undefined);
   }
   let searchQuery=$state('');
+  let searchType=$state<'all'|'pages'|'folders'|'objects'>('all');
   let searchOpen=$state(false);
   let aiOpen=$state(localStorage.getItem('ai-open')==='true');
   let aiSide=$state(localStorage.getItem('ai-side')==='left'?'left':'right');
@@ -1332,7 +1333,10 @@
     for(const p of project.pages){
       const pagePath=paths.get(p.id)??p.name;
       const pageFiltered=!matchesTags(pageTags.get(p.id)??[],filters);
-      if(p.name.toLocaleLowerCase().includes(query))results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id},filtered:pageFiltered,path:pagePath});
+      const pageType=p.folder?'folders':'pages';
+      if((searchType==='all' || searchType===pageType) && p.name.toLocaleLowerCase().includes(query))
+        results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id},filtered:pageFiltered,path:pagePath});
+      if(searchType!=='all' && searchType!=='objects')continue;
       for(const o of p.items){
         const index=o.kind==='Note'?o.body.toLocaleLowerCase().indexOf(query):-1;
         const cell=o.tableRows?.flat().find(text=>text.toLocaleLowerCase().includes(query));
@@ -2432,6 +2436,14 @@
           const result=searchResults.find(result=>!result.filtered);
           if(result){e.preventDefault();void openSearchResult(result.to);}
         }}/></label>
+      <label>Result type
+        <select bind:value={searchType}>
+          <option value="all">All types</option>
+          <option value="pages">Pages</option>
+          <option value="folders">Folders</option>
+          <option value="objects">Objects</option>
+        </select>
+      </label>
       <div class="project-search-results">
         {#each searchResults as result}
           <div class="search-result-row" title={result.filtered ? result.path+'\nHidden by tag filters' : result.path}>

@@ -95,12 +95,15 @@
   <label>API key<input type="password" autocomplete="off" bind:value={entry}/></label>
   <button disabled={busy||!entry.trim()} onclick={connect}>Connect</button>
 {:else}
+  <div class="actions">
+    <button disabled={busy} onclick={connect}>Refresh models</button>
+    <button onclick={()=>invoke('open_web',{url:'https://aistudio.google.com/rate-limit'}).catch(fail)}>View usage and limits ↗</button>
+    <button disabled={busy} onclick={logout}>Disconnect</button>
+  </div>
   <label>Gemini model<select disabled={busy} bind:value={model}>
     {#if !model}<option value="">No model available</option>{/if}
     {#each models as m}<option value={m.id} disabled={!!blocked[m.id]}>{m.name}{blocked[m.id]?' · '+blocked[m.id].label:''}</option>{/each}
   </select></label>
-  <button onclick={()=>invoke('open_web',{url:'https://aistudio.google.com/rate-limit'}).catch(fail)}>View usage and limits ↗</button>
-  <div class="actions"><button disabled={busy} onclick={connect}>Refresh models</button><button disabled={busy} onclick={logout}>Disconnect</button></div>
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}
 <div class="conversation" role="log">
@@ -127,6 +130,8 @@
   article {margin:.8em 0;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
   details {padding:.5em;border-bottom:1px solid var(--line)}
   summary {cursor:pointer;overflow-wrap:anywhere}
-  .actions {display:flex;gap:6px;flex-wrap:wrap}
+  .actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:4px}
+  .actions button {min-width:0;padding:5px 3px;border-color:var(--line);background:var(--paper);font-size:.85em;overflow-wrap:anywhere}
+  .actions button:hover:not(:disabled) {background:var(--wash)}
   p {margin:0}
 </style>
