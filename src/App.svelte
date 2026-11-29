@@ -10,6 +10,8 @@
   import {canvasEdges,canvasDropTarget,type CanvasEdge} from './canvasDock';
   import ExportDialog from './ExportDialog.svelte';
   import AttachmentImage from './AttachmentImage.svelte';
+  import CanvasImage from './CanvasImage.svelte';
+  import type {ImageCrop} from './model';
   import MediaPlayer from './MediaPlayer.svelte';
   import {materializeAttachment} from './sharedAttachment';
   import {getCurrentWebview} from '@tauri-apps/api/webview';
@@ -879,7 +881,11 @@
       void pastePage();return true;
     }
     if(folderIndex)return false;
-    if(images.length)void importImages(images,point?.x,point?.y);
+    if(images.length){
+      const replacement=ids.length===1 && active?.kind==='Image'?active:undefined;
+      if(replacement && images.length===1)void replaceImage(replacement,images[0]);
+      else void importImages(images,point?.x,point?.y);
+    }
     else if(canvasClipboard && text===canvasClipboard.token)void pasteObjects(point);
     else if(!insertUrl(text,point?.x,point?.y))add('Note',{...point,body:text});
     return true;
@@ -1628,6 +1634,7 @@
   }
   function down(e:PointerEvent) {
     if(e.button>1 || (e.button===0 && (e.target as HTMLElement).closest('input,textarea,[contenteditable],button,audio,video,.drawing-toolbar')))return;
+    if(e.button===0 && cropping){cropEdit=undefined;return;}
     focusArea='canvas';menu=undefined;selectedConnection='';
     if(drawingMode && editing && e.button===0){
       if(stroke || drag)return;
@@ -1687,6 +1694,20 @@
     drag=undefined;commit();
   }
   let titleId=$state(''), titleDraft=$state('');
+  let cropEdit=$state<{item:Item;area:ImageCrop}>();
+  let cropping=$derived(cropEdit && editing && !drawingMode && active===cropEdit.item && visible.includes(cropEdit.item) ? cropEdit : undefined);
+  $effect(()=>{if(cropEdit && !cropping)cropEdit=undefined;});
+
+  function finishCrop(apply:boolean){
+    const edit=cropping;
+    cropEdit=undefined;
+    if(!apply || !edit)return;
+    const {x,y,width,height}=edit.area;
+    const next=x===0 && y===0 && width===1 && height===1?undefined:{x,y,width,height};
+    if(JSON.stringify(next)===JSON.stringify(edit.item.imageCrop))return;
+    edit.item.imageCrop=next;
+    change();
+  }
   function finishTitle(o:Item,apply:boolean){
     if(titleId!==o.id)return;
     titleId='';
@@ -1694,12 +1715,18 @@
   }
   async function activate(o:Item,event:MouseEvent) {
     const target=event.target as Element;
-    if(target.closest('input,textarea,[contenteditable],audio,video'))return;
+    if(target.closest('input,textarea,[contenteditable],audio,video,button'))return;
     if(editing && target.closest('.caption')){
       ids=[o.id];inline='';titleDraft=o.name;titleId=o.id;await tick();
       const field=viewport.querySelector<HTMLInputElement>('.object-title-input');field?.focus();field?.select();return;
     }
     if(editing && o.kind==='Frame'){ids=[o.id];frameOnly=frameOnly===o.id?'':o.id;return;}
+    if(editing && o.kind==='Image'){
+      if(!target.closest('.image-content img') || !(target as HTMLImageElement).naturalWidth)return;
+      ids=[o.id];frameOnly='';inline='';focusArea='canvas';
+      cropEdit={item:o,area:o.imageCrop?{...o.imageCrop}:{x:0,y:0,width:1,height:1}};
+      return;
+    }
     if(o.attachment || o.url){await openResource(o);return;}
     const to=objectLink(o);
     if(to && (!editing || o.kind==='Page link'))await follow(to);
@@ -1750,10 +1777,8 @@
     }
     if(failure && project===owner && current===sourcePage)status=failure;
   }
-  function importImages(files:File[],x?:number,y?:number) {
-    return importEmbeddedImages(files.map(file=>({
-      name:file.name,
-      read:()=>new Promise<string>((resolve,reject)=>{
+  function readImageFile(file:File){
+    return new Promise<string>((resolve,reject)=>{
         if(!['image/png','image/jpeg','image/gif','image/webp'].includes(file.type)){
           reject('Choose a PNG, JPEG, GIF or WebP image.');return;
         }
@@ -1761,8 +1786,31 @@
         reader.onload=()=>resolve(String(reader.result));
         reader.onerror=()=>reject('The image could not be read.');
         reader.readAsDataURL(file);
-      })
-    })),x,y);
+    });
+  }
+  function importImages(files:File[],x?:number,y?:number) {
+    return importEmbeddedImages(files.map(file=>({name:file.name,read:()=>readImageFile(file)})),x,y);
+  }
+  async function replaceImage(o:Item,file:File){
+    if(busy)return;
+    const owner=project,page=board,previous=o.source,attachment=o.attachment;
+    const stillSelected=()=>editing && project===owner && board===page && active===o &&
+      ids.length===1 && page.items.includes(o) && o.source===previous && o.attachment===attachment;
+    try{
+      const source=await readImageFile(file);
+      const image=new Image();image.src=source;await image.decode();
+      if(!stillSelected())return;
+      if(onlineProject && !await confirmOnlineFile(file.name,file.size))return;
+      if(!stillSelected())return;
+      cropEdit=undefined;
+      o.source=source;
+      o.attachment=undefined;
+      o.imageCrop=undefined;
+      change();
+    }catch(error){
+      recordError('Replace image',error);
+      if(stillSelected())status='Could not replace the image. '+String(error);
+    }
   }
   function drop(e:DragEvent){
     e.preventDefault();if(!editing){status=readHint;return;}if(!e.dataTransfer)return;
@@ -1942,6 +1990,11 @@
   }
   function keys(e:KeyboardEvent){
     if(showClosing && !document.querySelector('dialog[open]')){e.preventDefault();return;}
+    if(cropping && !document.querySelector('dialog[open]')){
+      if(e.key==='Escape' || (e.key==='Enter' && !e.ctrlKey && !e.metaKey && !e.altKey)){
+        e.preventDefault();finishCrop(e.key==='Enter');return;
+      }
+    }
     const target=e.target as HTMLElement;
     if((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='a'){
       if(target.closest?.('textarea,input:is([type=text],[type=search],[type=url],[type=email],[type=tel],[type=password],:not([type])),[contenteditable]:not([contenteditable=false])'))return;
@@ -2450,7 +2503,14 @@
     {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="viewport" class:drawing-mode={drawingMode} bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height} oncontextmenu={e=>canvasMenu(e)} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={()=>{wire=undefined;stroke=undefined;drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;commit();}} ondragover={e=>e.preventDefault()} ondrop={drop}>
-      {#if drawingMode}
+      {#if cropping}
+        <div class="drawing-toolbar" role="group" aria-label="Image crop">
+          <span>Crop image</span>
+          <button onclick={()=>{if(cropping)cropping.area={x:0,y:0,width:1,height:1};}}>Reset</button>
+          <button onclick={()=>finishCrop(true)}>Apply <kbd>Enter</kbd></button>
+          <button onclick={()=>finishCrop(false)}>Cancel <kbd>Esc</kbd></button>
+        </div>
+      {:else if drawingMode}
         <div class="drawing-input"></div>
         <div class="drawing-toolbar" role="group" aria-label="Drawing tools">
           <button type="button" class="drawing-color-trigger" popovertarget="drawing-color"
@@ -2471,7 +2531,16 @@
           {@const media=o.attachment && mediaKind(o.attachment)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div data-id={o.id} class="object" class:drawing-object={o.kind==='Drawing'} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} class:selected={ids.includes(o.id)} oncontextmenu={e=>{focusArea='canvas';context(e,undefined,o);}} style:left={o.x+'px'} style:top={o.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'} style:transform={'rotate('+(o.rotation??0)+'deg)'} style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} ondblclick={e=>activate(o,e)}>
-            {#if o.kind==='Image' && o.attachment}<AttachmentImage project={path} attachment={o.attachment} name={o.name}/>{:else if o.kind==='Image'}<img draggable="false" src={o.source} alt={o.name} decoding="async"/>{/if}
+            {#if o.kind==='Image'}
+              {@const draft=cropping?.item===o?cropping.area:undefined}
+              {@const onCrop=(area:ImageCrop)=>{if(cropping?.item===o)cropping.area=area;}}
+              {#if o.attachment}
+                <AttachmentImage project={path} attachment={o.attachment} name={o.name}
+                  crop={o.imageCrop} {draft} {onCrop} {zoom} rotation={o.rotation}/>
+              {:else if o.source}
+                <CanvasImage src={o.source} name={o.name} crop={o.imageCrop} {draft} {onCrop} {zoom} rotation={o.rotation}/>
+              {/if}
+            {/if}
             {#if o.drawing}<DrawingStroke drawing={o.drawing}/>{/if}
             {#if o.kind!=='Drawing' && (o.kind!=='Image' || o.showTitle!==false)}<div class="caption"><span class="caption-title">{#if editing && titleId===o.id}<input class="object-title-input" aria-label="Object title" bind:value={titleDraft}
               onblur={()=>finishTitle(o,true)} onkeydown={e=>{if(e.key==='Enter' || e.key==='Escape'){e.preventDefault();e.stopPropagation();finishTitle(o,e.key==='Enter');}}}/>
@@ -2510,7 +2579,7 @@
           {/each}
           {#if previewArrow}<path d={previewArrow} class="connection-line chosen" marker-end="url(#canvas-arrow)"/>{/if}
         </svg>
-        {#if editing && !drawingMode && (altHeld || wire)}
+        {#if editing && !drawingMode && !cropping && (altHeld || wire)}
           {#each visible as o (o.id)}
             {#each portSides as side}
               {@const port=portPosition(o,side)}
@@ -2525,7 +2594,7 @@
           <div class="drawing-preview"><DrawingStroke drawing={{width:1,height:1,strokes:stroke?[...draftStrokes,stroke]:draftStrokes}}/></div>
         {/if}
         {#if marquee}<div class="marquee" style:left={Math.min(marquee.x,marquee.endX)+'px'} style:top={Math.min(marquee.y,marquee.endY)+'px'} style:width={Math.abs(marquee.endX-marquee.x)+'px'} style:height={Math.abs(marquee.endY-marquee.y)+'px'}></div>{/if}
-        {#if box && editing && !drawingMode}
+        {#if box && editing && !drawingMode && !cropping}
           <div class="handles" class:group={picked.length>1} style:left={box.x+'px'} style:top={box.y+'px'} style:width={box.w+'px'} style:height={box.h+'px'} style:transform={'rotate('+(box.rotation??0)+'deg)'} style:--unit={1/zoom+'px'}>
             {#each ['nw','ne','sw','se','rotate'] as handle}
               <button class={'handle '+handle} aria-label={handle==='rotate'?'Rotate object':'Resize '+handle} title={handle==='rotate'?'Drag to rotate':'Drag to resize'} onpointerdown={e=>beginHandle(e,handle)}></button>

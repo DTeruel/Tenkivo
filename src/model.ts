@@ -98,6 +98,14 @@ export function frameHeaderText(color:string){
   const [red,green,blue]=channels.map(channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4);
   return red*0.2126+green*0.7152+blue*0.0722>0.179?'#000':'#fff';
 }
+export type ImageCrop = {x:number;y:number;width:number;height:number};
+
+function validImageCrop(crop:ImageCrop){
+  return crop && [crop.x,crop.y,crop.width,crop.height].every(Number.isFinite) &&
+    crop.x>=0 && crop.y>=0 && crop.width>0 && crop.height>0 &&
+    crop.x+crop.width<=1.000001 && crop.y+crop.height<=1.000001;
+}
+
 export interface Item {
   tableRows?:string[][];
   threads?:CommentThread[];
@@ -105,7 +113,7 @@ export interface Item {
   drawing?:Drawing;
   id: string; kind: Kind; name: string; x: number; y: number;
   w: number; h: number; body: string; department: Department;
-  parent?: string; source?: string; target?: string; size: number;
+  parent?: string; source?: string; imageCrop?: ImageCrop; target?: string; size: number;
   link?: Destination; textLinks?: TextLink[];
   inheritDepartment?:boolean; departments?:Department[]; rotation?: number; autoFit?: boolean;
   frameBackground?:string;
@@ -257,6 +265,7 @@ export function validProject(value: unknown): value is Project {
         (o.backgroundColor===undefined || (typeof o.backgroundColor==='string' && /^#[a-f0-9]{6}$/i.test(o.backgroundColor))) &&
         (o.frameBackground===undefined || (typeof o.frameBackground==='string' && /^#[a-f0-9]{6}$/i.test(o.frameBackground))) &&
         (o.showTitle===undefined || typeof o.showTitle==='boolean') &&
+        (o.imageCrop===undefined || (o.kind==='Image' && validImageCrop(o.imageCrop))) &&
         (o.attachment===undefined || (o.attachment && typeof o.attachment.path==='string' && typeof o.attachment.local==='boolean' && typeof o.attachment.folder==='boolean' &&
           (o.attachment.shared===undefined || (o.attachment.shared && !o.attachment.folder && o.attachment.local &&
             /^[a-f0-9]{64}$/.test(o.attachment.shared.sha256) && (o.attachment.shared.blob===undefined || /^[a-f0-9]{40}$/.test(o.attachment.shared.blob)))))) &&
