@@ -6,6 +6,7 @@
   import ColorDiagram from './ColorDiagram.svelte';
   import TableEditor from './TableEditor.svelte';
   import AiImages from './AiImages.svelte';
+  import VersionChanges from './VersionChanges.svelte';
   import AiChat from './AiChat.svelte';
   import DockPanel from './DockPanel.svelte';
   import type { DockId } from './DockPanel.svelte';
@@ -3104,6 +3105,7 @@
       <section aria-label="Version preview">
         <h3>{preview.name}</h3>
         <p>{preview.items.length} objects</p>
+        <VersionChanges page={preview} versions={pageVersions} selected={chosenVersion}/>
         <ul>{#each preview.items as object}<li><strong>{object.name}</strong><small>{object.kind}</small>{#if object.kind==='Note' && object.body}<div>{object.body}</div>{/if}</li>{/each}</ul>
         {#if chosenVersion}
           {#if !editing}<p>Enable editing to restore a version.</p>
