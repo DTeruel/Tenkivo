@@ -315,10 +315,10 @@
   function travel(step:number){
     if(historyMenu)historyMenu.open=false;
     const dest=history[cursor+step];if(!dest)return;
-    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesItemTags(itemTags(o),filters))));
+    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesTags(itemTags(o),filters))));
     inline='';range=undefined;gesture=undefined;liveBox=undefined;drag=undefined;marquee=undefined;menu=undefined;
   }
-  function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesItemTags(itemTags(o),next)).map(o=>o.id);}
+  function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesTags(itemTags(o),next)).map(o=>o.id);}
   function context(e:MouseEvent,p?:Page,o?:Item){e.preventDefault();e.stopPropagation();selectedConnection='';if(o && !ids.includes(o.id))ids=[o.id];menu={x:Math.min(e.clientX,innerWidth-190),y:Math.min(e.clientY,innerHeight-260),item:o,page:p};}
   function removeObjects(selection=ids){
     if(!editing || !selection.length)return;
@@ -396,10 +396,10 @@
     if(pasted.connections.length)board.connections=[...board.connections??[],...pasted.connections];
     canvasClipboard={...clipboard,pastes:clipboard.pastes+1};
     const roots=new Set(pasted.roots);
-    ids=pasted.items.filter(o=>roots.has(o.id) && matchesItemTags(itemTags(o),filters)).map(o=>o.id);
+    ids=pasted.items.filter(o=>roots.has(o.id) && matchesTags(itemTags(o),filters)).map(o=>o.id);
     selectedConnection='';frameOnly='';focusArea='canvas';menu=undefined;
     change();
-    const hidden=pasted.items.some(o=>!matchesItemTags(itemTags(o),filters));
+    const hidden=pasted.items.some(o=>!matchesTags(itemTags(o),filters));
     status='Pasted '+pasted.items.length+(pasted.items.length===1?' object':' objects')+
       (hidden?' · Tag filters hide some pasted content':'');
   }
@@ -1090,7 +1090,7 @@
   }
   let visible = $derived(board.items.filter(o=>{
     const b=bounds(o);
-    return (matchesItemTags(itemTags(o),filters)) && b.x*zoom+tx<width && (b.x+b.w)*zoom+tx>0 && b.y*zoom+ty<height && (b.y+b.h)*zoom+ty>0;
+    return (matchesTags(itemTags(o),filters)) && b.x*zoom+tx<width && (b.x+b.w)*zoom+tx>0 && b.y*zoom+ty<height && (b.y+b.h)*zoom+ty>0;
   }));
   let treeDrop = $state(''), draggingPage=$state('');
   let frameOnly=$state('');
@@ -1099,8 +1099,7 @@
     for(const {p} of treeRows(project.pages))map.set(p.id,p.departments??map.get(p.parentId??'')??[]);
     return map;
   });
-  function matches(tags:Department[],filter:Department[]){return !filter.length || !tags.length || tags.some(d=>filter.includes(d));}
-  function matchesItemTags(tags:Department[],filter:Department[]){return !filter.length || tags.some(tag=>filter.includes(tag));}
+  function matchesTags(tags:Department[],filter:Department[]){return !filter.length || tags.some(tag=>filter.includes(tag));}
   function itemTags(o:Item){return o.inheritDepartment?pageTags.get(current)??[]:(o.departments??(departments.includes(o.department)?[o.department]:[]));}
   function toggleObjectTag(id:string,enabled:boolean){
     if(!editing)return;
@@ -1121,7 +1120,7 @@
   }
   let pageRows=$derived.by(()=>{
     const rows=treeRows(project.pages),keep=new Set<string>();
-    for(const {p} of [...rows].reverse())if(matches(pageTags.get(p.id)??[],filters) || keep.has(p.id)){keep.add(p.id);if(p.parentId)keep.add(p.parentId);}
+    for(const {p} of [...rows].reverse())if(matchesTags(pageTags.get(p.id)??[],filters) || keep.has(p.id)){keep.add(p.id);if(p.parentId)keep.add(p.parentId);}
     return rows.filter(({p})=>keep.has(p.id));
   });
   let collapsedBranches=$state.raw(new Set<string>());
@@ -1328,7 +1327,7 @@
     const target=p?.items.find(o=>o.id===to.itemId);
     if(!p || (to.itemId && !target)){status='Link destination is missing.';return;}
     await navigate(p);
-    if(target){if(p.folder){folderCanvas=p.id;await tick();}if(!matchesItemTags(itemTags(target),filters)){status='Destination hidden by tag filters.';return;}ids=[target.id];fit([target]);}
+    if(target){if(p.folder){folderCanvas=p.id;await tick();}if(!matchesTags(itemTags(target),filters)){status='Destination hidden by tag filters.';return;}ids=[target.id];fit([target]);}
   }
   function remember(o:Item, field:HTMLTextAreaElement) {
     range={id:o.id,start:field.selectionStart,end:field.selectionEnd};
@@ -1467,7 +1466,7 @@
   }
   const readHint='Read mode is on. Press E to enable editing.';
   function toggleEdit() { openingEditPending=false;stopDrawing();wire=undefined;selectedConnection='';if(!editing){requestEditing();return;} frameOnly='';editing=false;editorId=''; if(status===readHint)status='';inline='';gesture=undefined;liveBox=undefined;drag=undefined; }
-  function fit(objects: Item[] = picked.length ? picked : board.items.filter(o=>matchesItemTags(itemTags(o),filters))) {
+  function fit(objects: Item[] = picked.length ? picked : board.items.filter(o=>matchesTags(itemTags(o),filters))) {
     if (!objects.length) {zoom=1;tx=30;ty=40;return;}
     const boxes=objects.map(bounds);
     const left=Math.min(...boxes.map(o=>o.x)), top=Math.min(...boxes.map(o=>o.y));
@@ -1489,7 +1488,7 @@
   }
   let altHeld=$state(false),selectedConnection=$state('');
   let wire=$state<{pointer:number;from:ObjectPort;x:number;y:number;target?:ObjectPort}>();
-  const connectable=$derived(board.items.filter(o=>matchesItemTags(itemTags(o),filters)));
+  const connectable=$derived(board.items.filter(o=>matchesTags(itemTags(o),filters)));
   const connectionObjects=$derived(new Map(connectable.map(o=>[o.id,o])));
   const arrows=$derived((board.connections??[]).flatMap(edge=>{
     const from=connectionObjects.get(edge.from.objectId),to=connectionObjects.get(edge.to.objectId);
@@ -1605,7 +1604,7 @@
     if(marquee){
       const p=worldPoint(e),m=marquee;m.endX=p.x;m.endY=p.y;
       const l=Math.min(m.x,p.x),r=Math.max(m.x,p.x),t=Math.min(m.y,p.y),b=Math.max(m.y,p.y);
-      ids=[...new Set([...m.prior,...board.items.filter(o=>{const v=bounds(o);return (matchesItemTags(itemTags(o),filters)) && v.x>=l && v.y>=t && v.x+v.w<=r && v.y+v.h<=b;}).map(o=>o.id)])];return;
+      ids=[...new Set([...m.prior,...board.items.filter(o=>{const v=bounds(o);return (matchesTags(itemTags(o),filters)) && v.x>=l && v.y>=t && v.x+v.w<=r && v.y+v.h<=b;}).map(o=>o.id)])];return;
     }
     if(gesture && editing){
       const {box,px,py,handle,startAngle,children}=gesture;
@@ -2300,7 +2299,7 @@
     <div class="page-scroll">
     {#each visiblePageRows as {p,depth} (p.id)}
       {@const unreadCount=unreadComments(p)+p.items.reduce((count,o)=>count+unreadComments(o),0)}
-      <div class="tree-row" style:padding-left={depth*17+'px'} class:ancestor={!matches(pageTags.get(p.id)??[],filters)}>
+      <div class="tree-row" style:padding-left={depth*17+'px'} class:ancestor={!matchesTags(pageTags.get(p.id)??[],filters)}>
       {#if branchesWithChildren.has(p.id)}
         {@const expanded=!collapsedBranches.has(p.id)}
         <button class="page-branch" aria-expanded={expanded} aria-label={(expanded?'Collapse ':'Expand ')+p.name} onclick={()=>toggleBranch(p.id)}><span aria-hidden="true">▸</span></button>
