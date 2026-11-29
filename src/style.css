@@ -301,3 +301,20 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .workspace aside.ai-chat:not(.collapsed){width:clamp(230px,23vw,350px)} .ai-chat .panel-content{display:flex;flex-direction:column;gap:9px;flex:1;min-height:0}
 .ai-chat .panel-content[hidden]{display:none}
 .ai-images .panel-content[hidden]{display:none}.workspace aside.ai-images:not(.collapsed){width:clamp(230px,23vw,350px)}
+
+.workspace:has(> .collapsed[data-side=left]){padding-left:32px}
+.workspace:has(> .collapsed[data-side=right]){padding-right:32px}
+.workspace > aside.collapsed{
+  --rail-slot:min(160px,calc(100% / var(--rail-count)));
+  position:absolute;
+  top:calc(var(--rail-index) * var(--rail-slot));
+  height:var(--rail-slot);
+  background:var(--panel);
+  border-bottom:1px solid var(--line);
+}
+.workspace > .collapsed[data-side=left]{left:0}
+.workspace > .collapsed[data-side=right]{right:0}
+.collapsed .panel-head{height:100%;overflow:hidden}
+.collapsed .panel-grip{min-height:0;max-height:100%;overflow:hidden}
+.collapsed .panel-grip span:last-child{min-height:0;overflow:hidden;text-overflow:ellipsis}
+.collapsed .panel-fold,.collapsed .grip-dots{flex-shrink:0}

@@ -5,9 +5,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  let {name, panelClass, rank, onreorder, side=$bindable(), open=$bindable(), children}: {
+  let {name, panelClass, rank, slot, onreorder, side=$bindable(), open=$bindable(), children}: {
     name:string; panelClass:DockId; rank:number; side:string; open:boolean; children:Snippet;
     onreorder:(dock:DockId,neighbor:DockId,outer:boolean)=>void;
+    slot:{index:number;count:number};
   } = $props();
   let panel:HTMLElement;
   let chatMounted=$state(false);
@@ -92,6 +93,7 @@
 <svelte:window onpointermove={move} onpointerup={finish} onpointercancel={cancel} onblur={cancel}/>
 <aside bind:this={panel} class={panelClass} class:collapsed={!open} aria-label={name}
   data-dock={panelClass} data-side={side} style:order={side==='left'?-distance:distance}
+  style:--rail-index={slot.index} style:--rail-count={slot.count || 1}
   style:width={open && preferredWidth? `clamp(${minWidth}px, ${preferredWidth}px, 55%)`:undefined}>
   <div class="panel-head">
     <button class="panel-grip" title={'Drag '+name+' to either edge, or use the arrow keys'} aria-label={'Move '+name}

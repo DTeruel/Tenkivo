@@ -259,6 +259,23 @@
     ...new Set([...savedDockOrder,...defaultDockOrder].filter((id):id is DockId=>defaultDockOrder.includes(id as DockId)))
   ]);
   $effect(()=>localStorage.setItem('dock-order',dockOrder.join(',')));
+  const collapsedDocks=$derived.by(()=>{
+    const docks={
+      sidebar:{side:pagesSide,open:pagesOpen},
+      inspector:{side:inspectorSide,open:inspectorOpen},
+      'search-panel':{side:searchSide,open:searchOpen},
+      'ai-chat':{side:aiSide,open:aiOpen},
+      'ai-images':{side:imagesSide,open:imagesOpen}
+    };
+    return {
+      left:dockOrder.filter(id=>!docks[id].open && docks[id].side==='left'),
+      right:dockOrder.filter(id=>!docks[id].open && docks[id].side==='right')
+    };
+  });
+  function collapsedSlot(id:DockId,side:string){
+    const rail=side==='left'?collapsedDocks.left:collapsedDocks.right;
+    return {index:rail.indexOf(id),count:rail.length};
+  }
   function reorderDock(dock:DockId,neighbor:DockId,outer:boolean){
     const next=dockOrder.filter(id=>id!==dock);
     next.splice(next.indexOf(neighbor)+(outer?0:1),0,dock);
@@ -2430,7 +2447,7 @@
     <button class="mode-switch" class:edit={editing} class:read-mode={!editing} onclick={toggleEdit} title={editing?'Switch to read mode (E)':'Enable editing (E)'}>{#if !editing}<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg>{/if}{editing?'Editing · '+(editor?.name??''):'Read mode'}</button>
   </div>
   <div class="workspace">
-  <DockPanel name="AI Image Generator" panelClass="ai-images" rank={dockOrder.indexOf('ai-images')} onreorder={reorderDock} bind:side={imagesSide} bind:open={imagesOpen}>
+  <DockPanel name="AI Image Generator" panelClass="ai-images" rank={dockOrder.indexOf('ai-images')} slot={collapsedSlot('ai-images',imagesSide)} onreorder={reorderDock} bind:side={imagesSide} bind:open={imagesOpen}>
     {#key projectViewKey()}
       <AiImages enabled={editing && !folderIndex} destination={()=>{const page=board;
         return (source,name,w,h)=>{
@@ -2441,10 +2458,10 @@
       }}/>
     {/key}
   </DockPanel>
-  <DockPanel name="AI Chat" panelClass="ai-chat" rank={dockOrder.indexOf('ai-chat')} onreorder={reorderDock} bind:side={aiSide} bind:open={aiOpen}>
+  <DockPanel name="AI Chat" panelClass="ai-chat" rank={dockOrder.indexOf('ai-chat')} slot={collapsedSlot('ai-chat',aiSide)} onreorder={reorderDock} bind:side={aiSide} bind:open={aiOpen}>
     {#key projectViewKey()}<AiChat identity={projectViewKey()}/>{/key}
   </DockPanel>
-  <DockPanel name="Search" panelClass="search-panel" rank={dockOrder.indexOf('search-panel')} onreorder={reorderDock} bind:side={searchSide} bind:open={searchOpen}>
+  <DockPanel name="Search" panelClass="search-panel" rank={dockOrder.indexOf('search-panel')} slot={collapsedSlot('search-panel',searchSide)} onreorder={reorderDock} bind:side={searchSide} bind:open={searchOpen}>
       <label>Search project<input type="search" placeholder="Pages, objects, notes or cells" bind:this={searchInput} bind:value={searchQuery}
         onkeydown={e=>{
           if(e.key!=='Enter' || e.isComposing)return;
@@ -2468,7 +2485,7 @@
         {:else}{#if searchQuery.trim()}<small>No matches</small>{/if}{/each}
       </div>
   </DockPanel>
-  <DockPanel name="Pages" panelClass="sidebar" rank={dockOrder.indexOf('sidebar')} onreorder={reorderDock} bind:side={pagesSide} bind:open={pagesOpen}>
+  <DockPanel name="Pages" panelClass="sidebar" rank={dockOrder.indexOf('sidebar')} slot={collapsedSlot('sidebar',pagesSide)} onreorder={reorderDock} bind:side={pagesSide} bind:open={pagesOpen}>
     <div class="project-heading"><h2>{project.name}</h2><button aria-label="Project settings" title="Project settings" onclick={projectOptions}>⚙</button></div>
     <div class="pages-tools"><span class="section">Pages</span><button title="Add root page" aria-label="Add root page" disabled={!editing} onclick={()=>newPage()}>+</button></div>
     <div class="page-scroll">
@@ -2692,7 +2709,7 @@
         {/each}
       </section>
   {/snippet}
-  <DockPanel name="Inspector" panelClass="inspector" rank={dockOrder.indexOf('inspector')} onreorder={reorderDock} bind:side={inspectorSide} bind:open={inspectorOpen}>
+  <DockPanel name="Inspector" panelClass="inspector" rank={dockOrder.indexOf('inspector')} slot={collapsedSlot('inspector',inspectorSide)} onreorder={reorderDock} bind:side={inspectorSide} bind:open={inspectorOpen}>
     {#if !folderIndex && selectedConnection && arrows.some(a=>a.id===selectedConnection)}<h2>Connection</h2><button disabled={!editing} onclick={deleteConnection}>Delete connection</button>
     {:else if !folderIndex && active}<h2>{active.kind}</h2>
       <section class="inspector-section"><h3>Properties</h3><fieldset disabled={!editing}>
