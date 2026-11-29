@@ -144,6 +144,12 @@ pub fn run() {
     #[cfg(not(target_os = "android"))]
     use crate as documents;
     let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_window_state::Builder::default()
+            .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::MAXIMIZED | tauri_plugin_window_state::StateFlags::SIZE)
+            .build(),
+    );
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
     builder

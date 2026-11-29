@@ -25,6 +25,9 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
 
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+tauri-plugin-window-state = "2"
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 dunce = "1"
