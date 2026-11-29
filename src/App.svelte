@@ -1126,7 +1126,7 @@
     return map;
   });
   function matchesTags(tags:Department[],filter:Department[]){return !filter.length || tags.some(tag=>filter.includes(tag));}
-  function itemTags(o:Item){return o.inheritDepartment?pageTags.get(current)??[]:(o.departments??(departments.includes(o.department)?[o.department]:[]));}
+  function itemTags(o:Item,pageId=current){return o.inheritDepartment?pageTags.get(pageId)??[]:(o.departments??(departments.includes(o.department)?[o.department]:[]));}
   function toggleObjectTag(id:string,enabled:boolean){
     if(!editing)return;
     for(const o of picked){
@@ -1312,21 +1312,41 @@
   }
   const searchResults=$derived.by(()=>{
     const query=searchQuery.trim().toLocaleLowerCase();
-    const results:{label:string;detail:string;to:Destination}[]=[];
+    const results:{label:string;detail:string;to:Destination;filtered:boolean}[]=[];
     if(!query)return results;
     for(const p of project.pages){
-      if(p.name.toLocaleLowerCase().includes(query))results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id}});
+      const pageFiltered=!matchesTags(pageTags.get(p.id)??[],filters);
+      if(p.name.toLocaleLowerCase().includes(query))results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id},filtered:pageFiltered});
       for(const o of p.items){
         const index=o.kind==='Note'?o.body.toLocaleLowerCase().indexOf(query):-1;
         const cell=o.tableRows?.flat().find(text=>text.toLocaleLowerCase().includes(query));
         if(o.name.toLocaleLowerCase().includes(query) || index>=0 || cell){
           const excerpt=index>=0?' · '+o.body.slice(Math.max(0,index-24),index+query.length+40):cell?' · '+cell.slice(0,80):'';
-          results.push({label:o.name,detail:p.name+' · '+o.kind+excerpt,to:{pageId:p.id,itemId:o.id}});
+          results.push({label:o.name,detail:p.name+' · '+o.kind+excerpt,to:{pageId:p.id,itemId:o.id},
+            filtered:pageFiltered || !matchesTags(itemTags(o,p.id),filters)});
         }
       }
     }
     return results;
   });
+  async function openSearchResult(to:Destination){
+    const pages=new Map(project.pages.map(page=>[page.id,page]));
+    const expanded=new Set(collapsedBranches);
+    let changed=false;
+    for(let parent=pages.get(to.pageId)?.parentId;parent;parent=pages.get(parent)?.parentId){
+      changed=expanded.delete(parent) || changed;
+    }
+    if(changed){collapsedBranches=expanded;saveProjectView();}
+    pagesOpen=true;
+    await follow(to);
+    if(current!==to.pageId)return;
+    await tick();
+    const entry=document.querySelector<HTMLElement>('.sidebar [data-page="'+CSS.escape(to.pageId)+'"]');
+    entry?.scrollIntoView({block:'nearest'});
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      entry?.animate([{outline:'2px solid var(--accent)',outlineOffset:'-2px'},{outline:'2px solid transparent',outlineOffset:'-2px'}],{duration:1300});
+    }
+  }
   const incomingReferences=$derived.by(()=>{
     const sources:{label:string;to:Destination}[]=[];
     for(const p of project.pages)for(const o of p.items){
@@ -2341,10 +2361,15 @@
   <div class="workspace">
   <DockPanel name="Search" panelClass="search-panel" rank={dockOrder.indexOf('search-panel')} onreorder={reorderDock} bind:side={searchSide} bind:open={searchOpen}>
       <label>Search project<input type="search" placeholder="Pages, objects, notes or cells" bind:this={searchInput} bind:value={searchQuery}
-        onkeydown={e=>{if(e.key==='Enter' && searchResults.length && !e.isComposing){e.preventDefault();void follow(searchResults[0].to);}}}/></label>
+        onkeydown={e=>{
+          if(e.key!=='Enter' || e.isComposing)return;
+          const result=searchResults.find(result=>!result.filtered);
+          if(result){e.preventDefault();void openSearchResult(result.to);}
+        }}/></label>
       <div class="project-search-results">
         {#each searchResults as result}
-          <button class="reference-result" onclick={()=>follow(result.to)}><strong>{result.label}</strong><small>{result.detail}</small></button>
+          <button class="reference-result" disabled={result.filtered} title={result.filtered?'Hidden by tag filters':undefined}
+            onclick={()=>openSearchResult(result.to)}><strong>{result.label}</strong><small>{result.detail}</small></button>
         {:else}{#if searchQuery.trim()}<small>No matches</small>{/if}{/each}
       </div>
   </DockPanel>
