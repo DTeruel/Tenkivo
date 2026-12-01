@@ -1696,7 +1696,11 @@
     if(marquee){
       const p=worldPoint(e),m=marquee;m.endX=p.x;m.endY=p.y;
       const l=Math.min(m.x,p.x),r=Math.max(m.x,p.x),t=Math.min(m.y,p.y),b=Math.max(m.y,p.y);
-      ids=[...new Set([...m.prior,...board.items.filter(o=>{const v=bounds(o);return (matchesTags(itemTags(o),filters)) && v.x>=l && v.y>=t && v.x+v.w<=r && v.y+v.h<=b;}).map(o=>o.id)])];return;
+      const selected=board.items.filter(o=>{
+        const x=o.x+o.w/2,y=o.y+o.h/2;
+        return x>=l && x<=r && y>=t && y<=b && matchesTags(itemTags(o),filters);
+      });
+      ids=[...new Set([...m.prior,...selected.map(o=>o.id)])];return;
     }
     if(gesture && editing){
       const {box,px,py,handle,startAngle,children}=gesture;

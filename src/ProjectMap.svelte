@@ -147,8 +147,7 @@
       const scale=zoom/100;
       selected=new Set(visibleNodes.filter(([,n])=>{
         const nx=x+(n.x+margin)*scale,ny=y+(n.y+margin)*scale;
-        return nx-80*scale>=left && nx+80*scale<=left+width &&
-          ny-19*scale>=top && ny+19*scale<=top+height;
+        return nx>=left && nx<=left+width && ny>=top && ny<=top+height;
       }).map(([id])=>id));
       return;
     }
