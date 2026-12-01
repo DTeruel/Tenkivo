@@ -10,7 +10,10 @@
   let rectangle=$state<{x:number;y:number;width:number;height:number}>();
   let offsets=$state<Record<string,{x:number;y:number}>>({});
   let saved=$state('{}'),storageKey='',saveError=$state('');
-  const dirty=$derived(JSON.stringify(offsets)!==saved);
+  const dirty=$derived(serializeLayout()!==saved);
+  function serializeLayout(){
+    return JSON.stringify({offsets,folded:[...folded].sort()});
+  }
   let confirmClose:HTMLDialogElement;
   let pendingDestination:Destination|undefined;
   let movedNode=false;
@@ -173,13 +176,15 @@
     offsets={};
     saveError='';
     try{
-      const entries=Object.entries(JSON.parse(localStorage.getItem(storageKey)??'{}')??{});
+      const layout=JSON.parse(localStorage.getItem(storageKey)??'{}')??{};
+      const entries=Object.entries(layout.offsets??layout);
       offsets=Object.fromEntries(entries.filter(([id,value])=>{
         const point=value as {x?:number;y?:number}|null;
         return graph.nodes.has(id) && Number.isFinite(point?.x) && Number.isFinite(point?.y);
       }));
+      if(Array.isArray(layout.folded))folded=new Set(layout.folded.filter((id:unknown)=>typeof id==='string' && expandable.has(id)));
     }catch{saveError='Could not load the saved layout.';}
-    saved=JSON.stringify(offsets);
+    saved=serializeLayout();
     selected=new Set();
     zoom=Math.max(10,Math.min(100,Math.floor(65000/graph.size)));
     dialog.showModal();
@@ -187,7 +192,7 @@
   }
   function saveLayout(){
     try{
-      const layout=JSON.stringify(offsets);
+      const layout=serializeLayout();
       localStorage.setItem(storageKey,layout);
       saved=layout;
       saveError='';
@@ -283,7 +288,7 @@
 </dialog>
 <dialog class="map-close" bind:this={confirmClose} aria-label="Unsaved map changes">
   <h2>Save map layout?</h2>
-  <p>The node positions have changed.</p>
+  <p>The map layout has unsaved changes.</p>
   {#if saveError}<p role="alert">{saveError}</p>{/if}
   <div class="dialog-actions">
     <button onclick={()=>confirmClose.close()}>Cancel</button>
