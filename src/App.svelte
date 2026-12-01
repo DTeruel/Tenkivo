@@ -148,7 +148,7 @@
   async function openRecent(location:string){
     if(launching || busy)return;
     launching=true;welcomeError='';
-    try{if(await confirmUnsaved('open'))await load(await invoke<string>('open_project',{path:location}),location);}
+    try{if(await confirmUnsaved('open'))await openProjectWithProgress(()=>invoke<string>('open_project',{path:location}),location);}
     catch(error){welcomeError='Could not open '+location+' · '+String(error);await checkRecent();}
     finally{launching=false;}
   }
@@ -703,6 +703,7 @@
         status='Project saved online · '+repo;
         void discoverProjects();
       }else{
+        await startProjectTransition(action==='reload'?'Refreshing project…':'Opening project…');
         const {document,...remote}=await invoke<Omit<OnlineProject,'repo'> & {document:string}>('online_open',{repo,branch:action==='reload'?onlineProject?.branch:selectedBranch??null});
         await load(document,'',{repo,...remote});
         status='Online project opened · '+repo;
@@ -715,7 +716,7 @@
       recordError('Online project · '+action,error);
       if(!dialog.open){if(welcome)welcomeError=onlineError;else status=onlineError;}
     }
-    finally{onlineWorking=false;busy=false;}
+    finally{onlineWorking=false;busy=false;projectTransition='';}
   }
   async function saveAsLocal(copyOnly=false){
     if(busy || !onlineProject)return;
@@ -1873,7 +1874,7 @@
     resolve?.(choice);
   }
   async function confirmUnsaved(action:UnsavedAction){
-    if(busy || resolveUnsaved)return false;
+    if(busy || projectTransition || resolveUnsaved)return false;
     if(!dirty)return true;
     unsavedAction=action;
     const choice=await new Promise<UnsavedChoice>(resolve=>{
@@ -1883,21 +1884,26 @@
     if(choice==='cancel')return false;
     if(choice==='save'){
       if(action==='exit')showClosing=true;
+      if(action==='close')await startProjectTransition('Closing project…');
       await saveFile();
       return !dirty;
     }
     return true;
   }
   async function closeProject(){
-    if(!await confirmUnsaved('close'))return;
-    openingEditPending=false;
-    stopDrawing();welcome=true;welcomeError='';path='';onlineProject=undefined;status='';editing=false;
-    project=initial;current=initial.pages[0].id;resetViews();resetEdits(true);
-    inline='';frameOnly='';titleId='';playing='';range=undefined;marquee=undefined;
-    gesture=undefined;drag=undefined;liveBox=undefined;
-    localStorage.removeItem('studio-last');
-    localStorage.removeItem(lastOnlineProjectKey);
-    await checkRecent();
+    if(busy || projectTransition || resolveUnsaved)return;
+    try{
+      if(!await confirmUnsaved('close'))return;
+      await startProjectTransition('Closing project…');
+      openingEditPending=false;
+      stopDrawing();welcome=true;welcomeError='';path='';onlineProject=undefined;status='';editing=false;
+      project=initial;current=initial.pages[0].id;resetViews();resetEdits(true);
+      inline='';frameOnly='';titleId='';playing='';range=undefined;marquee=undefined;
+      gesture=undefined;drag=undefined;liveBox=undefined;
+      localStorage.removeItem('studio-last');
+      localStorage.removeItem(lastOnlineProjectKey);
+      await checkRecent();
+    }finally{projectTransition='';}
   }
   async function named(){
     if(dialogType==='New project'){
@@ -1938,7 +1944,7 @@
   }
   async function openFile(){
     if(!isTauri()){fileInput.click();return;}
-    try{const f=await open({filters:[{name:'Tenkivo projects',extensions:['tkv']}]});if(f && await confirmUnsaved('open'))await load(await invoke('open_project',{path:f}),f);}
+    try{const f=await open({filters:[{name:'Tenkivo projects',extensions:['tkv']}]});if(f && await confirmUnsaved('open'))await openProjectWithProgress(()=>invoke<string>('open_project',{path:f}),f);}
     catch(e){recordError('Project file',e);status=String(e);if(welcome)welcomeError=status;}
   }
   const storedMinutes=Number(localStorage.getItem('autosave-minutes'));
@@ -1977,6 +1983,18 @@
     }finally{busy=false;}
   }
   let closingWindow=false;
+  let projectTransition=$state('');
+  async function startProjectTransition(message:string){
+    if(projectTransition===message)return;
+    projectTransition=message;
+    // Give the overlay a chance to paint before parsing or resetting the project.
+    await new Promise(resolve=>setTimeout(resolve,32));
+  }
+  async function openProjectWithProgress(read:()=>Promise<string>,location:string){
+    await startProjectTransition('Opening project…');
+    try{await load(await read(),location);}
+    finally{projectTransition='';}
+  }
   let showClosing=$state(false);
   let closeQueued=$state(false);
   $effect(()=>{
@@ -2019,7 +2037,7 @@
     if(!await ensureExportSaved())throw Error(status || 'Unable to save the updated references.');
   }
   function keys(e:KeyboardEvent){
-    if(showClosing && !document.querySelector('dialog[open]')){e.preventDefault();return;}
+    if((showClosing || projectTransition) && !document.querySelector('dialog[open]')){e.preventDefault();return;}
     if(cropping && !document.querySelector('dialog[open]')){
       if(e.key==='Escape' || (e.key==='Enter' && !e.ctrlKey && !e.metaKey && !e.altKey)){
         e.preventDefault();finishCrop(e.key==='Enter');return;
@@ -2353,15 +2371,14 @@
 {/snippet}
 <svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt')altHeld=false;}} onblur={()=>{altHeld=false;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
 <div class="studio" data-theme={theme} class:launcher={welcome}>
-  {#if showClosing}
-    <div class="closing-overlay" role="status">Closing Tenkivo…</div>
+  {#if showClosing || projectTransition}
+    <div class="closing-overlay"><div class="project-progress"><span role="status">{showClosing?'Closing Tenkivo…':projectTransition}</span><progress aria-label={showClosing?'Closing Tenkivo':projectTransition}></progress></div></div>
   {/if}
   {#if welcome}
     <main class="welcome">
       <div class="welcome-head"><h1><img src={tenkivoIcon} alt="" width="48" height="48"/>Tenkivo</h1><div class="app-actions">{@render gitHubAccountButton()}<button title="Settings" aria-label="Settings" onclick={()=>settings.showModal()}>⚙</button>{@render updatesButton()}{@render logsButton()}</div></div>
       {#if status}<p role="status">{status}</p>{/if}
       {#if welcomeError}<p role="alert">{welcomeError}</p>{/if}
-      {#if launching}<p role="status">Opening project…</p>{/if}
       <div class="welcome-projects">
         <section class="welcome-project-panel">
           <h2>Local projects</h2>
@@ -2909,7 +2926,7 @@
       </div>
     {/if}
   </dialog>
-  <dialog bind:this={dialog} class:comments-dialog={dialogType==='Conversations'} class:shortcuts-dialog={dialogType==='Keyboard shortcuts'} oncancel={e=>{if(dialogType==='Online project' && onlineWorking)e.preventDefault();}}>
+  <dialog bind:this={dialog} class:project-transition-dialog={!!projectTransition && dialogType==='Online project' && onlineWorking} class:comments-dialog={dialogType==='Conversations'} class:shortcuts-dialog={dialogType==='Keyboard shortcuts'} oncancel={e=>{if(dialogType==='Online project' && onlineWorking)e.preventDefault();}}>
     {#if ['Online project','GitHub account'].includes(dialogType)}
       {@render closePanel(()=>dialog.close(),busy || onlineWorking)}
     {:else if ['Project settings','Keyboard shortcuts','Editor logs','Page history','Conversations'].includes(dialogType)}
@@ -3128,6 +3145,6 @@
     <KeyboardShortcuts/>
   {:else}<form onsubmit={e=>{e.preventDefault();void named();}}><label>Name<input required bind:value={name}/></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!name.trim()}>Create</button></div></form>{/if}</dialog>
   <input hidden bind:this={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={e=>{void importImages([...(e.currentTarget.files??[])],insertAt?.x,insertAt?.y);e.currentTarget.value='';}}/>
-  <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await load(await f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
+  <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await openProjectWithProgress(()=>f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
 </div>
 <ExportDialog bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} notify={exportNotice}/>
