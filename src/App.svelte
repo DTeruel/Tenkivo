@@ -7,6 +7,8 @@
   import TableEditor from './TableEditor.svelte';
   import AiImages from './AiImages.svelte';
   import VersionChanges from './VersionChanges.svelte';
+  import ProjectMap from './ProjectMap.svelte';
+  let projectMap=$state<ProjectMap>(null!);
   import AiChat from './AiChat.svelte';
   import DockPanel from './DockPanel.svelte';
   import type { DockId } from './DockPanel.svelte';
@@ -2452,7 +2454,9 @@
         </details>
       {/if}
 
+      <button onclick={()=>projectMap.show()}>Project map</button>
     </nav>
+    <ProjectMap bind:this={projectMap} {project} identity={projectViewKey()} {objectLink} navigate={openSearchResult}/>
     <div class="app-actions">
       {@render gitHubAccountButton()}
       <button aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onclick={()=>ask('Keyboard shortcuts')}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M5 9h2m2 0h2m2 0h2m2 0h2M5 12h2m2 0h2m2 0h2m2 0h2M8 15h8"/></svg></button>
