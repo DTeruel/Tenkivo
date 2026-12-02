@@ -1,6 +1,6 @@
 [package]
 name = "tenkivo"
-version = "0.14.18"
+version = "0.14.19"
 edition = "2021"
 
 [build-dependencies]
