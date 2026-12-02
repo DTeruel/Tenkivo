@@ -3301,9 +3301,9 @@
       <button disabled={dirty || busy || cleanupWorking || !cleanupIds.length || !cleanupPreview} onclick={confirmCleanup}>Remove versions and unused files</button></div>
   {:else if dialogType==='Page history' && historyPage}
     {@const preview=chosenVersion?.page??historyPage}
-    <button disabled={!editing || !canSaveProject} onclick={()=>openCleanup(historyPageId)}>Clean up history…</button>
     <div class="page-history">
       <nav aria-label="Page versions">
+        <button class="history-cleanup" disabled={!editing || !canSaveProject} onclick={()=>openCleanup(historyPageId)}>Clean up history…</button>
         <button class:chosen={!chosenVersion} aria-pressed={!chosenVersion} onclick={()=>chosenVersionId=''}>Current state</button>
         {#each pageVersions as v (v.id)}
           <button class:chosen={v.id===chosenVersionId} aria-pressed={v.id===chosenVersionId} onclick={()=>chosenVersionId=v.id}>

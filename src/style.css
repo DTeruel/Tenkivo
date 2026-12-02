@@ -186,7 +186,8 @@ header nav {display:flex;align-items:center;gap:4px}
 .attachment-actions button {border:1px solid var(--line);background:var(--paper);padding:5px 9px}
 .page-history {display:grid;grid-template-columns:minmax(155px,1fr) minmax(0,2fr);gap:16px;width:min(680px,80vw)}
 .page-history nav,.page-history section {max-height:65vh;overflow:auto;min-width:0}
-.page-history nav {display:grid;align-content:start;gap:4px}
+.page-history nav {display:grid;align-content:start;gap:4px;margin-left:0}
+.page-history .history-cleanup {margin-bottom:8px}
 .page-history nav button {display:grid;text-align:left;gap:3px}
 .page-history nav span,.page-history time,.page-history small {font-size:12px;color:var(--muted)}
 .page-history section {border-left:1px solid var(--line);padding-left:16px}
