@@ -1320,6 +1320,7 @@
       }
       recordActivity('Updates','Downloading version '+version+'.');
       await invoke('install_update',{version});
+      if(androidViewer){installing=false;updateDialog.close();return;}
       recordActivity('Updates','Version '+version+' is ready. Restarting Tenkivo.');
       await invoke('restart_after_update');
     }
@@ -2515,7 +2516,7 @@
   {/if}
   {#if welcome}
     <main class="welcome">
-      <div class="welcome-head"><h1><img src={tenkivoIcon} alt="" width="48" height="48"/>{appName}</h1><div class="app-actions">{@render gitHubAccountButton()}{#if !androidViewer}<button title="Settings" aria-label="Settings" onclick={()=>settings.showModal()}>⚙</button>{@render updatesButton()}{@render logsButton()}{/if}</div></div>
+      <div class="welcome-head"><h1><img src={tenkivoIcon} alt="" width="48" height="48"/>{appName}</h1><div class="app-actions">{@render gitHubAccountButton()}{#if !androidViewer}<button title="Settings" aria-label="Settings" onclick={()=>settings.showModal()}>⚙</button>{@render updatesButton()}{@render logsButton()}{:else}{@render updatesButton()}{/if}</div></div>
       {#if status}<p role="status">{status}</p>{/if}
       {#if welcomeError}<p role="alert">{welcomeError}</p>{/if}
       <div class="welcome-projects">
@@ -2559,6 +2560,7 @@
     <header class="viewer-header">
       <button onclick={()=>mobilePages.showModal()}>☰ Pages</button>
       <strong title={project.name}>{project.name}</strong>
+      {@render updatesButton()}
       <button onclick={closeProject}>Close</button>
     </header>
     <dialog class="viewer-pages" bind:this={mobilePages} aria-label="Project pages">
@@ -3091,7 +3093,7 @@
       {#if !release.portable}<p>Automatic replacement is available in the Windows portable build.</p>{/if}
       <div class="dialog-actions">
         <button disabled={installing} onclick={()=>updateDialog.close()}>Later</button>
-        {#if release.portable}<button disabled={installing} onclick={applyUpdate}>{installing?'Updating…':'Update and restart'}</button>{/if}
+        {#if release.portable}<button disabled={installing} onclick={applyUpdate}>{installing?'Updating…':androidViewer?'Install update':'Update and restart'}</button>{/if}
       </div>
     {/if}
   </dialog>

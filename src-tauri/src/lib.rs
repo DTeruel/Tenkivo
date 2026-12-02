@@ -237,7 +237,11 @@ pub fn run() {
             .build(),
     );
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("reader-updater").setup(|app, api| {
+        use tauri::Manager;
+        app.manage(api.register_android_plugin("studio.gamedesign.workspace","ReaderUpdater")?);
+        Ok(())
+    }).build()).plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_opener::init());
     builder
         .setup(move |app| {
             use tauri::Manager;
