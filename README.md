@@ -174,7 +174,7 @@ On macOS, open Tenkivo-macOS.dmg and drag Tenkivo.app to Applications. The unive
 
 Write commit subjects in English. A commit can include one or more `Release-Note:` trailers in English to supply user facing wording. The publisher uses these entries when present and the commit subject otherwise.
 
-After a successful push, press Enter to close the publisher and open the GitHub Actions run in your default browser. If GitHub has not returned the run yet, the publisher opens the workflow filtered by the release tag.
+After a successful push, press Enter to find the GitHub Actions run and open it in your default browser. If the run is unavailable, the publisher opens the workflow list, where you can look for the release version.
 
 To test an update, keep a single copy of the previous portable executable open in a writable folder. When the new release is live, click **Check for updates**, then **Update and restart**. A manual check that finds no newer version disables the button for one hour. When the hour ends, the app checks again automatically. The update icon shows a badge for a detected release, even after choosing **Later**.
 

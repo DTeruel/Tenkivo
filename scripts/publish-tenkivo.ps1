@@ -40,21 +40,34 @@ function Get-ReleaseNotes {
 }
 
 function Find-ReleaseRun([string]$Repo, [string]$Tag, [string]$Commit) {
-    $api = "https://api.github.com/repos/$Repo/actions/workflows/portable-release.yml/runs?event=push&head_sha=$Commit&per_page=10"
-    for ($attempt = 0; $attempt -lt 6; $attempt++) {
-        try {
-            $response = Invoke-RestMethod -Uri $api -UseBasicParsing -TimeoutSec 4 -Headers @{
-                Accept = 'application/vnd.github+json'
-                'Cache-Control' = 'no-cache'
+    $endpoint = "repos/$Repo/actions/workflows/portable-release.yml/runs?event=push&head_sha=$Commit&per_page=10"
+    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $response = $null
+        if ($gh) {
+            try {
+                $json = & $gh.Source api $endpoint 2>$null
+                if ($LASTEXITCODE -eq 0) { $response = $json | ConvertFrom-Json }
+            } catch {
+                $response = $null
             }
-        } catch {
-            return
+            if (!$response) { $gh = $null }
+        }
+        if (!$response) {
+            try {
+                $response = Invoke-RestMethod -Uri "https://api.github.com/$endpoint" -UseBasicParsing -TimeoutSec 4 -Headers @{
+                    Accept = 'application/vnd.github+json'
+                    'Cache-Control' = 'no-cache'
+                }
+            } catch {
+                return
+            }
         }
         $run = $response.workflow_runs | Where-Object {
-            $_.head_branch -ceq $Tag -and $_.head_sha -eq $Commit
+            $_.head_branch -cin @($Tag, "refs/tags/$Tag") -and $_.head_sha -eq $Commit
         } | Select-Object -First 1
         if ($run.id -match '^[0-9]+$') { return "https://github.com/$Repo/actions/runs/$($run.id)" }
-        if ($attempt -lt 5) { Start-Sleep -Seconds 2 }
+        if ($attempt -lt 9) { Start-Sleep -Seconds 2 }
     }
 }
 
@@ -151,17 +164,17 @@ try {
         }
     }
     Invoke-Git @('push', '--atomic', 'origin', 'HEAD:refs/heads/main', "refs/tags/${tag}:refs/tags/$tag") | Out-Host
-    Write-Host "GitHub received $tag. Looking for its release workflow..."
+    Write-Host "GitHub received $tag."
+    Write-Host "Release page once published: https://github.com/$repo/releases/tag/$tag"
+    $null = Read-Host 'Press Enter to open GitHub Actions and close this window'
+    Write-Host "Looking for the release run for $tag..."
     $commit = Invoke-Git @('rev-parse', 'HEAD')
     $trackingUrl = Find-ReleaseRun $repo $tag $commit
     if (!$trackingUrl) {
-        $query = [uri]::EscapeDataString("branch:$tag")
-        $trackingUrl = "${workflowUrl}?query=$query"
-        Write-Host 'The exact run is not available yet. Opening the workflow filtered by tag.'
+        $trackingUrl = $workflowUrl
+        Write-Host "The exact run is not available yet. Opening the workflow list. Look for $tag."
     }
     Write-Host $trackingUrl
-    Write-Host "Release page once published: https://github.com/$repo/releases/tag/$tag"
-    $null = Read-Host 'Press Enter to close this window and open GitHub Actions'
     try { Start-Process $trackingUrl }
     catch { Write-Warning "The browser could not be opened. Open $trackingUrl to follow the release." ; exit 1 }
 } catch {
