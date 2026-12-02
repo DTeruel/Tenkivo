@@ -73,12 +73,12 @@ jobs:
           if ($binary.Length -gt 128MB) { throw 'Executable exceeds the updater download limit.' }
           Copy-Item -LiteralPath $binary.FullName -Destination "$env:RUNNER_TEMP/Tenkivo.exe"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-portable
           path: ${{ runner.temp }}/Tenkivo.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-notes
           path: ${{ runner.temp }}/tenkivo-release-notes.md
@@ -126,7 +126,7 @@ jobs:
           binary=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
           lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
           codesign --verify --strict --deep "$app"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: macos-universal
           path: ${{ runner.temp }}/Tenkivo-macOS.dmg
@@ -187,7 +187,7 @@ jobs:
           grep -F "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/reader-badging.txt"
           grep -Fx "application-label:'Tenkivo Reader'" "$RUNNER_TEMP/reader-badging.txt"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/reader-badging.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: android-reader
           path: ${{ runner.temp }}/Tenkivo-Reader.apk
@@ -200,20 +200,20 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-portable
           path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: release-notes
           path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: macos-universal
           path: ${{ runner.temp }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: android-reader
           path: ${{ runner.temp }}
