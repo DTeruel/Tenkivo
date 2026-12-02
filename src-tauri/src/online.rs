@@ -582,6 +582,23 @@ pub struct SavedProject {
 }
 
 #[tauri::command]
+pub async fn history_file_sizes(state:State<'_,Online>,repo:String,blobs:Vec<String>) -> Result<std::collections::BTreeMap<String,u64>,String>{
+    let url=repository_url(&repo)?;
+    let token=token(&state).await?;
+    let client=client()?;
+    let mut sizes=std::collections::BTreeMap::new();
+    for sha in blobs {
+        if !images::valid_git_sha(&sha){return Err("Invalid shared file revision".into());}
+        let response=client.head(format!("{url}/git/blobs/{sha}")).header("Accept","application/vnd.github.raw+json").bearer_auth(&token).send().await.map_err(connection_error)?;
+        let response=checked(response)?;
+        if let Some(size)=response.headers().get("content-length").and_then(|v|v.to_str().ok()).and_then(|v|v.parse().ok()){
+            sizes.insert(sha,size);
+        }
+    }
+    Ok(sizes)
+}
+
+#[tauri::command]
 pub async fn online_save(
     state: State<'_, Online>,
     repo: String,

@@ -1488,6 +1488,79 @@
     }
     return versions;
   }
+  type CleanupFile={name:string;bytes:number|null;blob?:string};
+  type CleanupPreview={files:CleanupFile[];revision:string;warnings:string[]};
+  let cleanupPage=$state(''),cleanupKeep=$state(10),cleanupIds=$state<string[]>([]);
+  let cleanupPreview=$state<CleanupPreview>(),cleanupError=$state(''),cleanupWorking=$state(false);
+  async function previewCleanup(){
+    cleanupPreview=undefined;cleanupError='';cleanupWorking=true;
+    try{
+      const history=project.pageHistory??[], counts=new Map<string,number>();
+      const removed=new Set<string>();
+      for(const v of [...history].reverse()){
+        if(cleanupPage && v.page.id!==cleanupPage)continue;
+        const n=counts.get(v.page.id)??0;
+        if(n>=cleanupKeep)removed.add(v.id);
+        counts.set(v.page.id,n+1);
+      }
+      cleanupIds=[...removed];
+      if(!removed.size){cleanupPreview={files:[],revision:'',warnings:[]};return;}
+      if(!onlineProject){
+        cleanupPreview=await invoke<CleanupPreview>('cleanup_local_history',{path,ids:cleanupIds,expected:null});
+        return;
+      }
+      function assets(pages:Page[]){
+        const result=new Map<string,CleanupFile>();
+        for(const page of pages)for(const o of page.items){
+          if(o.attachment?.shared)result.set(o.attachment.shared.sha256,{name:o.name,bytes:null,blob:o.attachment.shared.blob});
+          if(o.kind==='Image' && o.source?.startsWith('data:image/')){
+            const src=o.source;
+            result.set(src,{name:o.name,bytes:Math.floor((src.length-src.indexOf(',')-1)*3/4)-(src.endsWith('==')?2:src.endsWith('=')?1:0)});
+          }
+        }
+        return result;
+      }
+      const kept=assets([...project.pages,...project.trash??[],...history.filter(v=>!removed.has(v.id)).map(v=>v.page)]);
+      const files=[...assets(history.filter(v=>removed.has(v.id)).map(v=>v.page))].filter(([key])=>!kept.has(key)).map(([,file])=>file);
+      const blobs=[...new Set(files.flatMap(f=>f.blob?[f.blob]:[]))];
+      if(blobs.length){
+        try{
+          const sizes=await invoke<Record<string,number>>('history_file_sizes',{repo:onlineProject.repo,blobs});
+          for(const file of files)if(file.blob)file.bytes=sizes[file.blob]??null;
+        }catch(e){recordError('Read history file sizes',e);}
+      }
+      cleanupPreview={files,revision:onlineProject.sha,warnings:[]};
+    }catch(e){cleanupError=String(e);recordError('Preview history cleanup',e);}
+    finally{cleanupWorking=false;}
+  }
+  async function openCleanup(pageId=''){
+    if(!editing || busy)return;
+    cleanupPage=pageId;cleanupKeep=10;cleanupPreview=undefined;cleanupIds=[];cleanupError='';
+    dialogType='Clean up history';
+    if(!dirty && (onlineProject || path))await previewCleanup();
+  }
+  async function confirmCleanup(){
+    if(!editing || busy || dirty || cleanupWorking || !cleanupPreview || !cleanupIds.length)return;
+    busy=true;cleanupWorking=true;
+    try{
+      const removed=new Set(cleanupIds);
+      const kept=(project.pageHistory??[]).filter(v=>!removed.has(v.id));
+      let warnings:string[]=[];
+      if(onlineProject){
+        const remote=onlineProject;
+        const result=await invoke<{sha:string;branch:string}>('online_save',{repo:remote.repo,branch:remote.branch,sha:cleanupPreview.revision,document:JSON.stringify({...project,pageHistory:kept})});
+        onlineProject={...remote,...result};
+      }else{
+        const result=await invoke<CleanupPreview>('cleanup_local_history',{path,ids:cleanupIds,expected:cleanupPreview.revision});
+        warnings=result.warnings;
+      }
+      project.pageHistory=kept;resetEdits(true);chosenVersionId='';
+      status='History cleaned';cleanupPreview=undefined;cleanupIds=[];
+      if(warnings.length){cleanupError='History cleaned. Some files could not be removed: '+warnings.join(', ');recordError('History cleanup',cleanupError);}
+      else dialogType=cleanupPage?'Page history':'Project settings';
+    }catch(e){cleanupError=String(e);recordError('History cleanup',e);}
+    finally{busy=false;cleanupWorking=false;}
+  }
   function showPageHistory(p:Page){
     historyPageId=p.id;chosenVersionId='';ask('Page history');menu=undefined;
   }
@@ -3022,7 +3095,7 @@
       </div>
     {/if}
   </dialog>
-  <dialog bind:this={dialog} class:project-transition-dialog={!!projectTransition && dialogType==='Online project' && onlineWorking} class:comments-dialog={dialogType==='Conversations'} class:shortcuts-dialog={dialogType==='Keyboard shortcuts'} oncancel={e=>{if(dialogType==='Online project' && onlineWorking)e.preventDefault();}}>
+  <dialog bind:this={dialog} class:project-transition-dialog={!!projectTransition && dialogType==='Online project' && onlineWorking} class:comments-dialog={dialogType==='Conversations'} class:shortcuts-dialog={dialogType==='Keyboard shortcuts'} oncancel={e=>{if((dialogType==='Online project' && onlineWorking) || (dialogType==='Clean up history' && cleanupWorking))e.preventDefault();}}>
     {#if ['Online project','GitHub account'].includes(dialogType)}
       {@render closePanel(()=>dialog.close(),busy || onlineWorking)}
     {:else if ['Project settings','Keyboard shortcuts','Editor logs','Page history','Conversations'].includes(dialogType)}
@@ -3158,6 +3231,7 @@
       <button class="add-project-entry" type="button" onclick={()=>openSection('Tags')}>Tags　›</button>
       {#if onlineProject}<button class="add-project-entry" type="button" disabled={!account} onclick={()=>{dialogType='GitHub users';}}>Users on GitHub　›</button>
       {:else}<button class="add-project-entry" type="button" onclick={()=>openSection('Users')}>Local profiles　›</button>{/if}
+      {#if !creating}<button class="add-project-entry" type="button" disabled={!editing || !canSaveProject} onclick={()=>openCleanup()}>Clean up history…</button>{/if}
       {#if !creating && onlineProject}
         <section class="project-cache" aria-label="Project cache">
           <h3>Project cache</h3>
@@ -3202,8 +3276,32 @@
       {/if}
       <div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={registering?!validRegistration:!selectedUser}>Start editing</button></div>
     </form>
+  {:else if dialogType==='Clean up history'}
+    <p>{cleanupPage ? historyPage?.name : project.name} · {cleanupPage?'This page':'All pages'}</p>
+    {#if dirty || (!onlineProject && !path)}
+      <p>Save the project to preview history cleanup.</p>
+      <button disabled={busy} onclick={async()=>{await saveFile();if(!dirty && (onlineProject || path))await previewCleanup();}}>Save and preview</button>
+    {:else}
+      <label>Versions to keep<select value={cleanupKeep} disabled={cleanupWorking} onchange={e=>{cleanupKeep=Number(e.currentTarget.value);void previewCleanup();}}>
+        <option value={10}>Latest 10 saved versions per page</option><option value={0}>Current state only</option>
+      </select></label>
+      {#if cleanupPreview}
+        <p>{cleanupIds.length} saved versions to remove · {cleanupPreview.files.length} unreferenced files</p>
+        {#if cleanupPreview.files.length}
+          <details><summary>Files · {((cleanupPreview.files.reduce((sum,f)=>sum+(f.bytes??0),0))/1048576).toFixed(2)} MiB{cleanupPreview.files.some(f=>f.bytes===null)?' + unknown sizes':''}</summary>
+            <ul>{#each cleanupPreview.files as file}<li>{file.name} · {file.bytes===null?'Size unavailable':file.bytes.toLocaleString()+' bytes'}</li>{/each}</ul>
+          </details>
+        {/if}
+        <p>Current pages and trash are preserved. Removed versions cannot be restored in Tenkivo.</p>
+        {#if onlineProject}<p>Earlier Git commits retain their files.</p>{/if}
+      {/if}
+    {/if}
+    {#if cleanupError}<p role="alert">{cleanupError}</p>{/if}
+    <div class="dialog-actions"><button disabled={cleanupWorking || busy} onclick={()=>dialogType=cleanupPage?'Page history':'Project settings'}>Back</button>
+      <button disabled={dirty || busy || cleanupWorking || !cleanupIds.length || !cleanupPreview} onclick={confirmCleanup}>Remove versions and unused files</button></div>
   {:else if dialogType==='Page history' && historyPage}
     {@const preview=chosenVersion?.page??historyPage}
+    <button disabled={!editing || !canSaveProject} onclick={()=>openCleanup(historyPageId)}>Clean up history…</button>
     <div class="page-history">
       <nav aria-label="Page versions">
         <button class:chosen={!chosenVersion} aria-pressed={!chosenVersion} onclick={()=>chosenVersionId=''}>Current state</button>

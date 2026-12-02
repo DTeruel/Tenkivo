@@ -26,6 +26,7 @@ async fn generate_cloudflare_image(account: String, token: String, prompt: Strin
 mod app_data;
 mod attachments;
 mod page_storage;
+mod history_cleanup;
 mod diagnostics;
 mod export;
 mod updates;
@@ -143,7 +144,7 @@ mod project_tests {
         fs::write(&project,&raw).unwrap();
         save_project(project.to_str().unwrap().into(),raw.clone()).unwrap();
         assert_eq!(fs::read_to_string(project.with_extension("tkv.v1-backup")).unwrap(),raw);
-        assert_eq!(fs::read_dir(project.with_extension("pages")).unwrap().count(),2);
+        assert_eq!(fs::read_dir(project.with_extension("pages")).unwrap().filter_map(Result::ok).filter(|e|e.path().extension().is_some_and(|v|v!="lock")).count(),2);
         let output=open_project(project.to_str().unwrap().into()).unwrap();
         assert_eq!(serde_json::from_str::<serde_json::Value>(&output).unwrap(),document);
     }
@@ -166,6 +167,7 @@ mod project_tests {
 fn save_project(path: String, document: String) -> Result<(), String> {
     let target = project_file(&path)?;
     let parent = target.parent().ok_or("Invalid project location.")?;
+    let _lock = history_cleanup::lock(target)?;
     let mut document = document;
     if let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&document) {
         if doc["version"] == 1 && doc["pages"].is_array() {
@@ -308,6 +310,8 @@ pub fn run() {
             online::online_sign_out,
             online::online_open,
             online::online_save,
+            online::history_file_sizes,
+            history_cleanup::cleanup_local_history,
             online::open_project_cache,
             online::presence::online_page_presence,
             online::clear_project_cache,

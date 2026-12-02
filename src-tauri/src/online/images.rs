@@ -528,6 +528,7 @@ pub(super) async fn save_with_assets(
         return Err("Online save conflict: GitHub already has a different project revision. Save as Local to keep your edits, then open or reload the online project.".into());
     }
 
+    let mut archived = BTreeSet::new();
     let mut stored_pages = BTreeMap::new();
     let mut stored = BTreeMap::new();
     if let Some(hidden) = root
@@ -535,6 +536,11 @@ pub(super) async fn save_with_assets(
         .find(|entry| entry.path == ".tenkivo" && entry.kind == "tree")
     {
         let directories = tree(client, token, url, &hidden.sha).await?;
+        if let Some(dir)=directories.iter().find(|e| e.path=="history-only" && e.kind=="tree"){
+            for file in tree(client,token,url,&dir.sha).await? {
+                if file.kind=="blob" && file.path==file.sha && valid_git_sha(&file.sha){archived.insert(file.sha);}
+            }
+        }
         if let Some(dir) = directories.iter().find(|e| e.path=="pages" && e.kind=="tree") {
             for entry in tree(client,token,url,&dir.sha).await? {
                 if let Some(key)=entry.path.strip_suffix(".json").filter(|k| files::valid_hash(k)) {
@@ -664,6 +670,10 @@ pub(super) async fn save_with_assets(
         value["shared"]["blob"] = json!(sha);
         Ok(())
     })?;
+    let referenced: BTreeSet<_> = resolved.values().collect();
+    for sha in archived {
+        if !referenced.contains(&sha){entries.push(asset_entry(&format!(".tenkivo/history-only/{sha}"),None));}
+    }
     let refs = historic_references(&serde_json::to_vec(&document).map_err(|e| e.to_string())?)?;
     let bodies=crate::page_storage::split(&mut document)?;
     let mut paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
