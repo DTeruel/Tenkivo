@@ -34,7 +34,7 @@ function Get-ReleaseNotes {
                 if ($entries.Count -gt 0) { $entries } else { $subject }
             }
         })
-    if ($changes.Count -eq 0) { $changes = @('Rebuilt the Windows and macOS packages.') }
+    if ($changes.Count -eq 0) { $changes = @('Rebuilt the Windows, macOS and Android packages.') }
 
     $changes | ForEach-Object { "- $($_.Trim())" }
 }
@@ -124,7 +124,7 @@ try {
     if (!$notesText) { throw 'Release notes are required.' }
 
     Write-Host ""
-    Write-Host "Publish Tenkivo $tag to $repo as a stable Windows and macOS release."
+    Write-Host "Publish Tenkivo $tag to $repo with Tenkivo for Windows and macOS and Tenkivo Reader for Android."
     Write-Host "Release notes:"
     Write-Host $notesText
     Invoke-Git @('log', '--oneline', 'FETCH_HEAD..HEAD') | Out-Host

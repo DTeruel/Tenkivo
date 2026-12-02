@@ -319,3 +319,22 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .collapsed .panel-grip span:last-child{min-height:0;overflow:hidden;text-overflow:ellipsis}
 .collapsed .panel-fold,.collapsed .grip-dots{flex-shrink:0}
 .project-progress{display:grid;gap:14px;text-align:center;width:min(280px,80vw)} .project-progress progress{width:100%;height:8px;accent-color:var(--accent)} .project-transition-dialog{visibility:hidden}.project-transition-dialog::backdrop{background:transparent}
+
+.studio.android-viewer:not(.launcher){grid-template-rows:auto minmax(0,1fr) auto}
+.android-viewer .viewer-header{padding:4px 8px;gap:6px;min-height:54px}
+.viewer-header strong{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.android-viewer .viewer-header button,.android-viewer .viewer-pages button,.android-viewer .canvas-toolbar button{min-height:44px}
+.android-viewer .boardhead{padding:8px 12px}
+.android-viewer .boardhead h1{font-size:clamp(20px,6vw,27px);overflow-wrap:anywhere}
+.android-viewer .canvas-label .editing-presence{display:none}
+.android-viewer .canvas-toolbar{padding:3px 6px}
+.android-viewer .canvas-toolbar button{min-width:38px;padding-inline:5px}
+.android-viewer .status:empty{display:none}
+.android-viewer .welcome{width:100%;max-width:100%;padding:20px 12px;min-width:0}
+.android-viewer .welcome-projects{display:grid;grid-template-columns:minmax(0,1fr)}
+.android-viewer .welcome-head h1{font-size:clamp(22px,6.6vw,32px);line-height:1.1}
+.android-viewer dialog{max-width:calc(100vw - 20px)}
+.viewer-pages{width:min(420px,calc(100vw - 20px));max-height:80dvh;overflow:auto}
+.viewer-pages h2{margin:0}
+.viewer-pages .page{gap:6px;text-align:left}
+.viewer-pages .viewer-branch{flex:none;padding-inline:10px}

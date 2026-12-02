@@ -112,10 +112,41 @@ mod windows_store {
 #[cfg(windows)]
 pub use windows_store::SessionFile;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+pub struct SessionFile(std::path::PathBuf);
+
+#[cfg(target_os = "android")]
+impl SessionFile {
+    pub fn read(&self) -> Result<Option<SavedSession>, String> {
+        match std::fs::File::open(&self.0) {
+            Ok(file) => serde_json::from_reader(file).map(Some).map_err(|_| "Invalid saved GitHub session.".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn write(&self, session: &SavedSession) -> Result<(), String> {
+        let dir = self.0.parent().unwrap();
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let draft = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        serde_json::to_writer(draft.as_file(), session).map_err(|e| e.to_string())?;
+        draft.as_file().sync_all().map_err(|e| e.to_string())?;
+        draft.persist(&self.0).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear(&self) -> Result<(), String> {
+        match std::fs::remove_file(&self.0) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub struct SessionFile;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 impl SessionFile {
     pub fn read(&self) -> Result<Option<SavedSession>, String> {
         Ok(None)
@@ -137,7 +168,11 @@ pub async fn open(dir: &std::path::Path) -> Result<Option<SessionFile>, String> 
             .map_err(|e| e.to_string())?
             .map(Some)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        Ok(Some(SessionFile(dir.join("github-session.dat"))))
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         let _ = dir;
         Ok(None)

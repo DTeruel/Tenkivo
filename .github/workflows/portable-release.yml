@@ -59,8 +59,64 @@ jobs:
           path: ${{ runner.temp }}/Tenkivo-macOS.dmg
           if-no-files-found: error
 
+  android:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build Tenkivo Reader for Android
+        env:
+          TENKIVO_GITHUB_CLIENT_ID: ${{ vars.TENKIVO_GITHUB_CLIENT_ID }}
+        run: |
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.16248370"
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          rustup update stable
+          rustup target add aarch64-linux-android
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          chmod +x src-tauri/gen/android/gradlew
+          pnpm desktop android build --apk --target aarch64
+          git diff --exit-code -- src-tauri/Cargo.lock
+      - name: Sign and verify the Reader APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TENKIVO_ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.TENKIVO_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          : "${KEYSTORE_BASE64:?Set the TENKIVO_ANDROID_KEYSTORE repository secret}"
+          : "${KEYSTORE_PASSWORD:?Set the TENKIVO_ANDROID_KEYSTORE_PASSWORD repository secret}"
+          umask 077
+          store=$(mktemp)
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
+          set -- src-tauri/gen/android/app/build/outputs/apk/*/release/*-unsigned.apk
+          test "$#" -eq 1 && test -f "$1"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="$RUNNER_TEMP/Tenkivo-Reader.apk"
+          "$tools/apksigner" sign --ks "$store" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out "$apk" "$1"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/reader-badging.txt"
+          grep -F "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/reader-badging.txt"
+          grep -Fx "application-label:'Tenkivo Reader'" "$RUNNER_TEMP/reader-badging.txt"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/reader-badging.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-reader
+          path: ${{ runner.temp }}/Tenkivo-Reader.apk
+          if-no-files-found: error
+
   portable:
-    needs: macos
+    needs: [macos, android]
     runs-on: windows-2025
     defaults:
       run:
@@ -123,6 +179,11 @@ jobs:
           name: macos-universal
           path: ${{ runner.temp }}
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-reader
+          path: ${{ runner.temp }}
+
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,14 +200,14 @@ jobs:
             gh release create $tag --repo $repo --verify-tag --draft --title "Tenkivo $tag" --notes-file "$env:RUNNER_TEMP/tenkivo-release-notes.md"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          gh release upload $tag "$env:RUNNER_TEMP/Tenkivo.exe" "$env:RUNNER_TEMP/Tenkivo-macOS.dmg" --repo $repo --clobber
+          gh release upload $tag "$env:RUNNER_TEMP/Tenkivo.exe" "$env:RUNNER_TEMP/Tenkivo-macOS.dmg" "$env:RUNNER_TEMP/Tenkivo-Reader.apk" --repo $repo --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $releaseId = gh release view $tag --repo $repo --json databaseId --jq '.databaseId'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $assetsJson = gh api "repos/$repo/releases/$releaseId/assets"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $assets = $assetsJson | ConvertFrom-Json
-          foreach ($name in 'Tenkivo.exe', 'Tenkivo-macOS.dmg') {
+          foreach ($name in 'Tenkivo.exe', 'Tenkivo-macOS.dmg', 'Tenkivo-Reader.apk') {
             $local = Get-FileHash -LiteralPath "$env:RUNNER_TEMP/$name" -Algorithm SHA256
             $asset = $assets | Where-Object name -CEQ $name
             if ($asset.state -ne 'uploaded' -or $asset.digest -ne "sha256:$($local.Hash)") {

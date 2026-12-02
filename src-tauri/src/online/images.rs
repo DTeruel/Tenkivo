@@ -261,6 +261,9 @@ pub(super) async fn hydrate(
     branch: &str,
     document: &[u8],
 ) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    let mut document = crate::android_documents::reader_document(document)?;
+    #[cfg(not(target_os = "android"))]
     let mut document: Value =
         serde_json::from_slice(document).map_err(|_| "Invalid project document.")?;
     files::visit_attachments(&mut document, |value, _| {

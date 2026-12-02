@@ -1,0 +1,4 @@
+<data-extraction-rules>
+    <cloud-backup><exclude domain="root" path="github-session.dat" /></cloud-backup>
+    <device-transfer><exclude domain="root" path="github-session.dat" /></device-transfer>
+</data-extraction-rules>

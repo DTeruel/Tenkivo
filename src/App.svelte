@@ -70,6 +70,9 @@
   }
   const initial:Project={version:1,name:'',pages:[page('Overview')]};
   let welcome=$state(true),launching=$state(false),welcomeError=$state(''),creationError=$state('');
+  const androidViewer=isTauri() && /Android/i.test(navigator.userAgent);
+  const appName=androidViewer?'Tenkivo Reader':'Tenkivo';
+  let mobilePages=$state<HTMLDialogElement>(null!);
   let startup=$state(localStorage.getItem('studio-startup')??'welcome');
   type ProjectOpeningMode='read'|'edit';
   let projectOpeningMode=$state<ProjectOpeningMode>(localStorage.getItem('studio-project-opening-mode')==='edit'?'edit':'read');
@@ -87,6 +90,7 @@
     recordActivity('Settings','The opening mode prompt will appear on the next manual switch to edit mode.');
   }
   function requestEditing(){
+    if(androidViewer)return;
     const canChooseOpeningMode=!onlineProject || (onlineIdentity && onlineProject.writable);
     if(canChooseOpeningMode && !openingModePromptShown && localStorage.getItem('studio-hide-opening-mode-prompt')!=='true'){
       openingModePromptShown=true;
@@ -351,6 +355,7 @@
     catch(error){recordError('Save project view',error);}
   }
   function restoreProjectView(){
+    if(androidViewer)return;
     try{
       const saved=JSON.parse(localStorage.getItem(projectViewKey())??'null');
       if(Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
@@ -679,7 +684,7 @@
     dirty=JSON.stringify(project)!==raw;
   }
   async function accessOnline(action:'open'|'save'|'reload'|'create',selectedRepo?:string,selectedBranch?:string){
-    if(onlineWorking || busy || !account)return;
+    if(onlineWorking || busy || !account || (androidViewer && (action==='save' || action==='create')))return;
     const repo=action==='reload' ? onlineProject?.repo : selectedRepo??onlineRepo.trim();
     if(!repo || (action==='save' && (welcome || onlineProject)))return;
     const newName=onlineNewName.trim();
@@ -1073,12 +1078,14 @@
       .map(id=>users.find(user=>user.id===id)).find(Boolean);
   }
   function applyProjectOpeningMode(){
+    if(androidViewer)return;
     if(!openingEditPending || restoringAccount)return;
     openingEditPending=false;
     if(welcome || editing || projectOpeningMode!=='edit')return;
     selectEditor(true);
   }
   function selectEditor(automatic=false){
+    if(androidViewer)return;
     if(onlineProject && !onlineIdentity){showGitHubAccount();return;}
     if(onlineProject && !onlineProject.writable){status='Reload the project after signing in with write access.';return;}
     const users=[...(onlineIdentity?[onlineIdentity]:[]),...project.users??[]];
@@ -1499,6 +1506,7 @@
   }
   function resetEdits(saved:boolean){
     changedBy.clear();
+    if(androidViewer){revisions=[];revisionCount=0;revision=0;savedRevision=undefined;pending=false;typingField=null;dirty=false;return;}
     if(saved && !project.pageHistory){
       project.pageHistory=[...project.pages,...project.trash??[]].map(p=>versionFor(p,null));
     }
@@ -1664,6 +1672,45 @@
     const {points,color,thickness}=$state.snapshot(stroke);
     draftStrokes.push({points,color,thickness});
     stroke=undefined;
+  }
+  const viewerPointers=new Map<number,{x:number;y:number}>();
+  let viewerTap:Element|null=null;
+  let viewerOrigin={x:0,y:0};
+  function viewerDown(event:PointerEvent){
+    const target=event.target;
+    if(event.button!==0 || !(target instanceof Element) || target.closest('button,input,textarea,select,audio,video,iframe'))return;
+    if(!viewerPointers.size){
+      viewerOrigin={x:event.clientX,y:event.clientY};
+      viewerTap=target.closest('[data-id]');
+    }else viewerTap=null;
+    viewerPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    viewport.setPointerCapture(event.pointerId);
+  }
+  function viewerMove(event:PointerEvent){
+    const previous=viewerPointers.get(event.pointerId);
+    if(!previous)return;
+    const other=[...viewerPointers].find(([id])=>id!==event.pointerId)?.[1];
+    const x=event.clientX,y=event.clientY;
+    if(Math.hypot(x-viewerOrigin.x,y-viewerOrigin.y)>7)viewerTap=null;
+    if(other){
+      const distance=Math.hypot(previous.x-other.x,previous.y-other.y);
+      if(distance>0){
+        const bounds=viewport.getBoundingClientRect();
+        scale(Math.hypot(x-other.x,y-other.y)/distance,(previous.x+other.x)/2-bounds.left,(previous.y+other.y)/2-bounds.top);
+      }
+    }
+    const factor=other?.x===undefined ? 1 : .5;
+    tx+=(x-previous.x)*factor;ty+=(y-previous.y)*factor;
+    viewerPointers.set(event.pointerId,{x,y});
+  }
+  function viewerEnd(event:PointerEvent){
+    if(!viewerPointers.delete(event.pointerId))return;
+    const tap=viewerTap;viewerTap=null;
+    if(event.type!=='pointerup' || viewerPointers.size || !tap)return;
+    const object=board.items.find(item=>item.id===tap.getAttribute('data-id'));
+    if(!object)return;
+    if(object.attachment || object.url)void openResource(object);
+    else{const link=objectLink(object);if(link)void follow(link);}
   }
   function down(e:PointerEvent) {
     if(e.button>1 || (e.button===0 && (e.target as HTMLElement).closest('input,textarea,[contenteditable],button,audio,video,.drawing-toolbar')))return;
@@ -1857,7 +1904,7 @@
     else if(insertUrl(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'),x,y))return;
     else void importImages([...e.dataTransfer.files],x,y);
   }
-  function newProject(){section='';
+  function newProject(){if(androidViewer)return;section='';
     creationError='';draftUsers=[];draftName='';draftDescription='';draftCatalog=[];selectedTagPreset='';ask('New project');
   }
   function ask(type:string){dialogType=type;name='';dialog.showModal();}
@@ -1934,18 +1981,22 @@
   }
   async function load(raw:string,location:string,remote?:OnlineProject){
     if(!raw.trim())throw Error('This project file is empty. Create a new project or open a saved copy.');
+    await openingStage(55,'Reading pages…');
     const data:unknown=JSON.parse(raw);
     if(data && typeof data==='object' && 'pages' in data && Array.isArray(data.pages)){
       migrateLegacyDiagrams(data as Project);
     }
+    await openingStage(75,'Checking project…');
     if(!validProject(data))throw Error('Unsupported or invalid project.');
     if(remote)checkOnlineAttachments(data);
+    await openingStage(90,'Preparing canvas…');
     project=data;path=location;onlineProject=remote;welcome=false;
     if(remote)rememberOnlineProject(remote);else rememberProject(location);
     dirty=false;editorId='';editing=false;resetViews();restoreProjectView();await navigate(project.pages[0]);resetEdits(true);status='Project opened';
     openingEditPending=projectOpeningMode==='edit' && !openNextProjectInReadMode;
     openNextProjectInReadMode=false;
     applyProjectOpeningMode();
+    await openingStage(100,'Project ready');
     return true;
   }
   async function openFile(){
@@ -1967,6 +2018,7 @@
     return ()=>clearInterval(timer);
   });
   async function saveFile(){
+    if(androidViewer)return;
     if(busy)return;busy=true;
     try{
       const remote=onlineProject;
@@ -1990,9 +2042,16 @@
   }
   let closingWindow=false;
   let projectTransition=$state('');
+  let openingPercent=$state(0),openingLabel=$state('');
+  const projectOpening=$derived(projectTransition==='Opening project…' || projectTransition==='Refreshing project…');
+  async function openingStage(percent:number,label:string){
+    if(!projectOpening)return;
+    openingPercent=percent;openingLabel=label;
+    await new Promise(resolve=>setTimeout(resolve,32));
+  }
   async function startProjectTransition(message:string){
     if(projectTransition===message)return;
-    projectTransition=message;
+    openingPercent=0;openingLabel='Loading project data…';projectTransition=message;
     // Give the overlay a chance to paint before parsing or resetting the project.
     await new Promise(resolve=>setTimeout(resolve,32));
   }
@@ -2043,6 +2102,7 @@
     if(!await ensureExportSaved())throw Error(status || 'Unable to save the updated references.');
   }
   function keys(e:KeyboardEvent){
+    if(androidViewer)return;
     if((showClosing || projectTransition) && !document.querySelector('dialog[open]')){e.preventDefault();return;}
     if(cropping && !document.querySelector('dialog[open]')){
       if(e.key==='Escape' || (e.key==='Enter' && !e.ctrlKey && !e.metaKey && !e.altKey)){
@@ -2376,20 +2436,20 @@
   </details>
 {/snippet}
 <svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt')altHeld=false;}} onblur={()=>{altHeld=false;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
-<div class="studio" data-theme={theme} class:launcher={welcome}>
+<div class="studio" data-theme={theme} class:launcher={welcome} class:android-viewer={androidViewer}>
   {#if showClosing || projectTransition}
-    <div class="closing-overlay"><div class="project-progress"><span role="status">{showClosing?'Closing Tenkivo…':projectTransition}</span><progress aria-label={showClosing?'Closing Tenkivo':projectTransition}></progress></div></div>
+    <div class="closing-overlay"><div class="project-progress"><span role="status">{showClosing?'Closing '+appName+'…':projectTransition}</span>{#if projectOpening}<span>{openingLabel} · {openingPercent}%</span><progress max="100" value={openingPercent} aria-label="Opening project"></progress>{:else}<progress aria-label={showClosing?'Closing '+appName:projectTransition}></progress>{/if}</div></div>
   {/if}
   {#if welcome}
     <main class="welcome">
-      <div class="welcome-head"><h1><img src={tenkivoIcon} alt="" width="48" height="48"/>Tenkivo</h1><div class="app-actions">{@render gitHubAccountButton()}<button title="Settings" aria-label="Settings" onclick={()=>settings.showModal()}>⚙</button>{@render updatesButton()}{@render logsButton()}</div></div>
+      <div class="welcome-head"><h1><img src={tenkivoIcon} alt="" width="48" height="48"/>{appName}</h1><div class="app-actions">{@render gitHubAccountButton()}{#if !androidViewer}<button title="Settings" aria-label="Settings" onclick={()=>settings.showModal()}>⚙</button>{@render updatesButton()}{@render logsButton()}{/if}</div></div>
       {#if status}<p role="status">{status}</p>{/if}
       {#if welcomeError}<p role="alert">{welcomeError}</p>{/if}
       <div class="welcome-projects">
         <section class="welcome-project-panel">
           <h2>Local projects</h2>
           <div class="welcome-actions">
-            <button disabled={launching || busy} onclick={newProject}>New local project…</button>
+            {#if !androidViewer}<button disabled={launching || busy} onclick={newProject}>New local project…</button>{/if}
             <button disabled={launching || busy} onclick={openFile}>Open local project…</button>
           </div>
           <h3>Recent local projects</h3>
@@ -2408,7 +2468,7 @@
           <section class="welcome-project-panel">
             <h2>Online projects</h2>
             <div class="welcome-actions">
-              <button disabled={launching || busy || restoringAccount} onclick={()=>showOnline('create')}>New online project…</button>
+              {#if !androidViewer}<button disabled={launching || busy || restoringAccount} onclick={()=>showOnline('create')}>New online project…</button>{/if}
               <button disabled={launching || busy || restoringAccount} onclick={()=>showOnline('open')}>Open online project…</button>
             </div>
             {#if restoringAccount}{@render githubRestoreProgress()}
@@ -2421,6 +2481,26 @@
         {/if}
       </div>
     </main>
+  {:else}
+  {#if androidViewer}
+    <header class="viewer-header">
+      <button onclick={()=>mobilePages.showModal()}>☰ Pages</button>
+      <strong title={project.name}>{project.name}</strong>
+      <button onclick={closeProject}>Close</button>
+    </header>
+    <dialog class="viewer-pages" bind:this={mobilePages} aria-label="Project pages">
+      <div class="row"><h2>Pages</h2><button aria-label="Close pages" onclick={()=>mobilePages.close()}>×</button></div>
+      {#each visiblePageRows as {p,depth} (p.id)}
+        <div class="tree-row" style:padding-left={Math.min(depth,6)*12+'px'}>
+          {#if branchesWithChildren.has(p.id)}
+            <button class="viewer-branch" aria-expanded={!collapsedBranches.has(p.id)}
+              aria-label={(collapsedBranches.has(p.id)?'Expand ':'Collapse ')+p.name} onclick={()=>toggleBranch(p.id)}>{collapsedBranches.has(p.id)?'▸':'▾'}</button>
+          {/if}
+          <button class="page" class:chosen={p.id===current} data-page={p.id}
+            onclick={()=>{mobilePages.close();void navigate(p);}}>{p.folder?'📁':'▧'} <span class="page-name">{p.name}</span></button>
+        </div>
+      {/each}
+    </dialog>
   {:else}
   <header>
     <nav><details class="file-menu" bind:this={fileMenu} ontoggle={event=>{if(event.currentTarget.open && githubMenu)githubMenu.open=false;}}>
@@ -2472,7 +2552,9 @@
   <div class="project-tools"><div class="filters"><button class:chosen={!filters.length} onclick={()=>setFilters([])}>All</button>{#each departments as d}<button aria-pressed={filters.includes(d)} class:chosen={filters.includes(d)} onclick={()=>setFilters(filters.includes(d)?filters.filter(v=>v!==d):[...filters,d])}><i style:background={colors[d]}></i>{names[d]}</button>{/each}</div>
     <button class="mode-switch" class:edit={editing} class:read-mode={!editing} onclick={toggleEdit} title={editing?'Switch to read mode (E)':'Enable editing (E)'}>{#if !editing}<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg>{/if}{editing?'Editing · '+(editor?.name??''):'Read mode'}</button>
   </div>
+  {/if}
   <div class="workspace">
+  {#if !androidViewer}
   <DockPanel name="AI Image Generator" panelClass="ai-images" rank={dockOrder.indexOf('ai-images')} slot={collapsedSlot('ai-images',imagesSide)} onreorder={reorderDock} bind:side={imagesSide} bind:open={imagesOpen}>
     {#key projectViewKey()}
       <AiImages enabled={editing && !folderIndex} destination={()=>{const page=board;
@@ -2551,14 +2633,15 @@
       {/if}
     </details>
   </DockPanel>
+  {/if}
   <main><div class="boardhead"><div><div class="canvas-label">
     <span class="section">{folderIndex?'Folder':'Canvas'}</span>
     {#if board.folder && board.items.length}<button onclick={()=>{ids=[];folderCanvas=folderIndex?current:'';}}>{folderIndex?'View canvas':'Folder contents'}</button>{/if}
     <span class="editing-presence" aria-live="polite">{#if editorsByPage.get(current)?.length}{editingNotice(editorsByPage.get(current)!)}{/if}</span>
-    {#if !editing}<span class="read-caption">Editing is locked</span><button class="enable-edit" onclick={toggleEdit}>Enable editing <kbd>E</kbd></button>{/if}
+    {#if !androidViewer && !editing}<span class="read-caption">Editing is locked</span><button class="enable-edit" onclick={toggleEdit}>Enable editing <kbd>E</kbd></button>{/if}
   </div><h1>{board.name}</h1></div></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="canvas-area" data-toolbar-side={canvasToolbarSide} bind:this={canvasArea}>
+    <div class="canvas-area" data-toolbar-side={androidViewer?'bottom':canvasToolbarSide} bind:this={canvasArea}>
     {#if folderIndex}
       <div class="folder-index">
         {#if board.description?.trim() || editing}
@@ -2575,11 +2658,11 @@
         {:else}<p>{project.pages.some(p=>p.parentId===current)?'No children match the current filters.':'This folder is empty.'}</p>{/each}
         </section>
         {@render references(true)}
-        {@render conversations(board,true)}
+        {#if !androidViewer}{@render conversations(board,true)}{/if}
       </div>
     {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="viewport" class:drawing-mode={drawingMode} bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height} oncontextmenu={e=>canvasMenu(e)} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={()=>{wire=undefined;stroke=undefined;drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;commit();}} ondragover={e=>e.preventDefault()} ondrop={drop}>
+    <div class="viewport" class:drawing-mode={drawingMode} bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height} oncontextmenu={e=>{if(!androidViewer)canvasMenu(e);}} onwheel={wheel} onpointerdown={androidViewer?viewerDown:down} onpointermove={androidViewer?viewerMove:move} onpointerup={androidViewer?viewerEnd:up} onlostpointercapture={e=>{if(androidViewer)viewerEnd(e);}} onpointercancel={e=>{if(androidViewer){viewerEnd(e);return;}wire=undefined;stroke=undefined;drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;commit();}} ondragover={e=>e.preventDefault()} ondrop={drop}>
       {#if cropping}
         <div class="drawing-toolbar" role="group" aria-label="Image crop">
           <span>Crop image</span>
@@ -2607,7 +2690,7 @@
           {@const headerColor=o.kind==='Frame'?(preview??frameColorFor(o)):(preview??o.backgroundColor)}
           {@const media=o.attachment && mediaKind(o.attachment)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div data-id={o.id} class="object" class:drawing-object={o.kind==='Drawing'} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} class:selected={ids.includes(o.id)} oncontextmenu={e=>{focusArea='canvas';context(e,undefined,o);}} style:left={o.x+'px'} style:top={o.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'} style:transform={'rotate('+(o.rotation??0)+'deg)'} style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} ondblclick={e=>activate(o,e)}>
+          <div data-id={o.id} class="object" class:drawing-object={o.kind==='Drawing'} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} class:selected={ids.includes(o.id)} oncontextmenu={e=>{if(!androidViewer){focusArea='canvas';context(e,undefined,o);}}} style:left={o.x+'px'} style:top={o.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'} style:transform={'rotate('+(o.rotation??0)+'deg)'} style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} ondblclick={e=>{if(!androidViewer)void activate(o,e);}}>
             {#if o.kind==='Image'}
               {@const draft=cropping?.item===o?cropping.area:undefined}
               {@const onCrop=(area:ImageCrop)=>{if(cropping?.item===o)cropping.area=area;}}
@@ -2642,7 +2725,7 @@
                 <div class="body" use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}}>{#each textParts(o) as part}<span style={part.css}>{#if part.to}<button class="inline-link" title={labelFor(part.to)} onclick={()=>follow(part.to!)}>{part.text}</button>{:else}{part.text}{/if}</span>{/each}</div>
               {/if}
             {/if}
-            {#if o.threads?.length}<button class="comment-pin" title="Open conversations" aria-label={'Open conversations on '+o.name} onclick={()=>showComments(o)}>
+            {#if !androidViewer && o.threads?.length}<button class="comment-pin" title="Open conversations" aria-label={'Open conversations on '+o.name} onclick={()=>showComments(o)}>
               <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3.5h12a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H8L3 18v-4a2 2 0 0 1-1-1.7V5a1.5 1.5 0 0 1 2-1.5Z"/></svg></button>{/if}
             {#if destination}<button class="object-link" title={'Open '+labelFor(destination)} aria-label={'Open '+labelFor(destination)} onclick={()=>follow(destination)}>↗</button>{/if}
           </div>
@@ -2682,12 +2765,14 @@
     </div>
     {/if}
     <footer class="canvas-toolbar" aria-label="Canvas toolbar">
+    {#if !androidViewer}
     <button class="panel-grip canvas-toolbar-grip" aria-label="Move canvas toolbar"
       title="Drag the toolbar to a canvas edge, or use the arrow keys"
       onpointerdown={beginCanvasDock} onpointermove={moveCanvasDock} onpointerup={finishCanvasDock}
       onpointercancel={cancelCanvasDock} onlostpointercapture={cancelCanvasDock} onkeydown={canvasDockKey}>
       <span class="grip-dots" aria-hidden="true"></span>
     </button>
+    {/if}
     <div class="navigation-tools">
     <button aria-label="Back" title="Back (Ctrl+Shift+Left)" disabled={cursor<=0} onclick={()=>travel(-1)}>←</button>
     <details class="nav-history" bind:this={historyMenu}>
@@ -2698,14 +2783,15 @@
     </details>
     <button aria-label="Forward" title="Forward (Ctrl+Shift+Right)" disabled={cursor>=history.length-1} onclick={()=>travel(1)}>→</button>
     </div>
-    <span class="divider" aria-hidden="true"></span>
+    {#if !androidViewer}<span class="divider" aria-hidden="true"></span>
     <button aria-label="Undo" title="Undo (Ctrl/Cmd + Z)" disabled={!editing || revision===0} onclick={()=>restoreEdit(-1)}>↶</button>
     <button aria-label="Redo" title="Redo (Ctrl/Cmd + Shift + Z)" disabled={!editing || revision>=revisionCount-1} onclick={()=>restoreEdit(1)}>↷</button>
+    {/if}
     <div class="spacer"></div>
     {#if !folderIndex}<button aria-label="Zoom out" onclick={()=>scale(.8)}>−</button>
     <span>{Math.round(zoom*100)}%</span>
     <button aria-label="Zoom in" onclick={()=>scale(1.25)}>+</button>
-    <button onclick={()=>fit()}>Fit <kbd>F</kbd></button>{/if}
+    <button onclick={()=>fit()}>Fit {#if !androidViewer}<kbd>F</kbd>{/if}</button>{/if}
     </footer>
     {#if dockDrag?.moving}
       {#each canvasEdges as edge}
@@ -2735,6 +2821,7 @@
         {/each}
       </section>
   {/snippet}
+  {#if !androidViewer}
   <DockPanel name="Inspector" panelClass="inspector" rank={dockOrder.indexOf('inspector')} slot={collapsedSlot('inspector',inspectorSide)} onreorder={reorderDock} bind:side={inspectorSide} bind:open={inspectorOpen}>
     {#if !folderIndex && selectedConnection && arrows.some(a=>a.id===selectedConnection)}<h2>Connection</h2><button disabled={!editing} onclick={deleteConnection}>Delete connection</button>
     {:else if !folderIndex && active}<h2>{active.kind}</h2>
@@ -2774,8 +2861,9 @@
       {/if}
     {/if}
   </DockPanel>
+  {/if}
   </div>
-  {#if menu}
+  {#if menu && !androidViewer}
     <div class="app-menu" style:left={menu.x+'px'} style:top={Math.max(0,menu.y)+'px'} style:max-height={'calc(100dvh - '+(Math.max(0,menu.y)+8)+'px)'}>
       {#if menu.page}
         {@const target=menu.page}

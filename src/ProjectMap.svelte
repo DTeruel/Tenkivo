@@ -178,7 +178,8 @@
     try{
       const layout=JSON.parse(localStorage.getItem(storageKey)??'{}')??{};
       const entries=Object.entries(layout.offsets??layout);
-      offsets=Object.fromEntries(entries.filter(([id,value])=>{
+      offsets=Object.fromEntries(entries.filter((entry):entry is [string,{x:number;y:number}]=>{
+        const [id,value]=entry;
         const point=value as {x?:number;y?:number}|null;
         return graph.nodes.has(id) && Number.isFinite(point?.x) && Number.isFinite(point?.y);
       }));
