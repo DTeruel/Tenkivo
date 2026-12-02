@@ -141,6 +141,31 @@ mod tests {
         .is_err());
     }
 }
+fn shared_copy(source: &Path, root: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let draft = tempfile::NamedTempFile::new_in(root)?;
+    copy_tree(source, draft.path())?;
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(draft.path())?, &mut hash)?;
+    let suffix = source.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mut name = format!("{:x}", hash.finalize());
+    if !suffix.is_empty() { name.push('.'); name.push_str(&suffix); }
+    let dir = root.join("files");
+    fs::create_dir_all(&dir)?;
+    let target = dir.join(&name);
+    match draft.persist_noclobber(&target) {
+        Ok(_) => (),
+        Err(e) if e.error.kind()==io::ErrorKind::AlreadyExists => {
+            let mut existing=Sha256::new();
+            io::copy(&mut fs::File::open(&target)?,&mut existing)?;
+            if !name.starts_with(&format!("{:x}",existing.finalize())) {
+                return Err(io::Error::other("The existing project copy was modified. Relink it before importing again."));
+            }
+        }
+        Err(e) => return Err(e.error),
+    }
+    Ok(format!("files/{name}"))
+}
 fn import(project: &str, paths: Vec<String>, local: bool) -> Result<Vec<Imported>, String> {
     let mut root = None;
     if local {
@@ -181,7 +206,9 @@ fn import(project: &str, paths: Vec<String>, local: bool) -> Result<Vec<Imported
             .unwrap_or(&raw)
             .to_owned();
         let folder = src.metadata().map_err(|e| e.to_string())?.is_dir();
-        let stored = if let Some(tmp) = &root {
+        let stored = if let Some(tmp) = root.as_ref().filter(|_| !folder) {
+            shared_copy(src,tmp.path().parent().unwrap()).map_err(|e|e.to_string())?
+        } else if let Some(tmp) = &root {
             let file = src
                 .file_name()
                 .ok_or("Link drive roots instead of copying them.")?;
@@ -210,7 +237,7 @@ fn import(project: &str, paths: Vec<String>, local: bool) -> Result<Vec<Imported
         });
     }
     if let Some(dir) = root {
-        let _ = dir.keep();
+        if result.iter().any(|entry| entry.attachment.folder) { let _ = dir.keep(); }
     }
     Ok(result)
 }

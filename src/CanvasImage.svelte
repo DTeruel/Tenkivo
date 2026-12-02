@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {jpegPreview} from './jpegPreview';
   import type {ImageCrop} from './model';
 
   let {src,name,crop,draft,onCrop,zoom=1,rotation=0}:{
@@ -9,6 +10,19 @@
   let ratio=$state(0);
   let region=$derived(draft?undefined:crop);
   let surface:HTMLDivElement;
+  let displayWidth=$state(0),displayHeight=$state(0),preview=$state('');
+  const smallPreview=$derived(!draft && !crop && displayWidth>0 &&
+    Math.max(displayWidth,displayHeight)*zoom*(window.devicePixelRatio || 1)<=768);
+  $effect(()=>{
+    const source=src;
+    preview='';
+    if(!smallPreview || source.length<200000 || !source.startsWith('data:image/jpeg;base64,'))return;
+    let active=true,url='';
+    void jpegPreview(source).then(blob=>{
+      if(active && blob){url=URL.createObjectURL(blob);preview=url;}
+    }).catch(()=>{ /* The original remains available if decoding fails. */ });
+    return ()=>{active=false;if(url)URL.revokeObjectURL(url);};
+  });
   let drag:{id:number;x:number;y:number;crop:ImageCrop;handle:string}|undefined;
   const handles=['nw','ne','sw','se'];
 
@@ -50,8 +64,8 @@
 <div class="image-content" class:cropping={!!draft}>
   <div class="image-surface" class:fit={!!ratio && !!(draft || region)}
     style:--ratio={ratio*(region?.width??1)/(region?.height??1)}
-    bind:this={surface}>
-    <img bind:this={image} {src} alt={name} draggable="false" onload={readRatio} onerror={readRatio}
+    bind:this={surface} bind:clientWidth={displayWidth} bind:clientHeight={displayHeight}>
+    <img bind:this={image} src={preview || src} decoding="async" alt={name} draggable="false" onload={readRatio} onerror={readRatio}
       class:region={!!region && !!ratio}
       style:--image-width={region?100/region.width+'%':undefined}
       style:--image-height={region?100/region.height+'%':undefined}

@@ -25,6 +25,7 @@ async fn generate_cloudflare_image(account: String, token: String, prompt: Strin
 
 mod app_data;
 mod attachments;
+mod page_storage;
 mod diagnostics;
 mod export;
 mod updates;
@@ -117,12 +118,35 @@ fn project_availability(path: String) -> Result<&'static str, String> {
 
 #[cfg_attr(not(target_os = "android"), tauri::command)]
 fn open_project(path: String) -> Result<String, String> {
-    fs::read_to_string(project_file(&path)?).map_err(|err| err.to_string())
+    let target = project_file(&path)?;
+    let raw = fs::read_to_string(target).map_err(|e| e.to_string())?;
+    if let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if doc["version"] == 2 {
+            page_storage::expand(&mut doc, |key| fs::read(target.with_extension("pages").join(format!("{key}.json"))).map_err(|e| e.to_string()))?;
+            page_storage::local_images(&mut doc,&target.with_extension("pages"),false)?;
+            return Ok(doc.to_string());
+        }
+    }
+    Ok(raw)
 }
 
 #[cfg(test)]
 mod project_tests {
     use super::*;
+    #[test]
+    fn migrate_move_and_reopen_shared_canvas_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("Design.tkv");
+        let page=serde_json::json!({"id":"p","items":[{"kind":"Image","source":"data:image/png;base64,YQ=="}]});
+        let document=serde_json::json!({"version":1,"pages":[page],"pageHistory":[{"page":page}]});
+        let raw=document.to_string();
+        fs::write(&project,&raw).unwrap();
+        save_project(project.to_str().unwrap().into(),raw.clone()).unwrap();
+        assert_eq!(fs::read_to_string(project.with_extension("tkv.v1-backup")).unwrap(),raw);
+        assert_eq!(fs::read_dir(project.with_extension("pages")).unwrap().count(),2);
+        let output=open_project(project.to_str().unwrap().into()).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&output).unwrap(),document);
+    }
     #[test]
     fn recent_file_can_be_reopened_and_saved_at_the_same_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -142,6 +166,30 @@ mod project_tests {
 fn save_project(path: String, document: String) -> Result<(), String> {
     let target = project_file(&path)?;
     let parent = target.parent().ok_or("Invalid project location.")?;
+    let mut document = document;
+    if let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&document) {
+        if doc["version"] == 1 && doc["pages"].is_array() {
+            let folder = target.with_extension("pages");
+            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            page_storage::local_images(&mut doc,&folder,true)?;
+            for (key, bytes) in page_storage::split(&mut doc)? {
+                let dest = folder.join(format!("{key}.json"));
+                if fs::read(&dest).is_ok_and(|stored| stored == bytes) {continue;}
+                let mut tmp = tempfile::NamedTempFile::new_in(&folder).map_err(|e| e.to_string())?;
+                tmp.write_all(&bytes).and_then(|_| tmp.as_file().sync_all()).map_err(|e| e.to_string())?;
+                tmp.persist(dest).map_err(|e| e.to_string())?;
+            }
+            if target.is_file() && !target.with_extension("tkv.v1-backup").exists() {
+                let old = fs::read(target).map_err(|e| e.to_string())?;
+                if serde_json::from_slice::<serde_json::Value>(&old).is_ok_and(|v| v["version"]==1) {
+                    let mut backup = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+                    backup.write_all(&old).and_then(|_| backup.as_file().sync_all()).map_err(|e| e.to_string())?;
+                    backup.persist_noclobber(target.with_extension("tkv.v1-backup")).map_err(|e| e.to_string())?;
+                }
+            }
+            document=serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+        }
+    }
     let mut draft = tempfile::NamedTempFile::new_in(parent).map_err(|err| err.to_string())?;
     draft
         .write_all(document.as_bytes())

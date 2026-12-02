@@ -599,10 +599,7 @@ pub async fn online_save(
     let use_default_branch = branch.is_none();
     let branch = branch.unwrap_or(details.default_branch);
     let (document, assets) = images::separate(&document)?;
-    if document.len() > GITHUB_FILE_LIMIT {
-        return Err("GitHub cannot store a project document larger than 100 MiB. This limit applies to the document file only; images are stored separately.".into());
-    }
-    if !assets.is_empty() || sha.is_some() {
+    {
         let project_sha = images::save_with_assets(
             &state,
             &repo,
@@ -622,6 +619,9 @@ pub async fn online_save(
                 branch,
             });
         }
+    }
+    if document.len() > GITHUB_FILE_LIMIT {
+        return Err("GitHub cannot store a project document larger than 100 MiB. This limit applies to the document file only; images are stored separately.".into());
     }
     let mut body = json!({"message":"Save Tenkivo project","content":STANDARD.encode(document)});
     if !use_default_branch {

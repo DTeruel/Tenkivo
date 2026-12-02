@@ -214,7 +214,8 @@ pub(super) fn clear_cache(cache_root: &Path, repo: &str) -> Result<u64, String> 
             .file_type()
             .map_err(|error| error.to_string())?
             .is_file()
-            && file.file_name().to_str().and_then(asset_name).is_some()
+            && file.file_name().to_str().is_some_and(|name| asset_name(name).is_some() ||
+                name.strip_prefix("canvas-").and_then(|n|n.strip_suffix(".json")).is_some_and(files::valid_hash))
         {
             match fs::remove_file(file.path()) {
                 Ok(()) => count += 1,
@@ -266,6 +267,28 @@ pub(super) async fn hydrate(
     #[cfg(not(target_os = "android"))]
     let mut document: Value =
         serde_json::from_slice(document).map_err(|_| "Invalid project document.")?;
+    if document["version"]==2 {
+        let blobs=document.as_object_mut().unwrap().remove("canvasBlobs").ok_or("Missing canvas index")?;
+        document.as_object_mut().unwrap().remove("historicAssets");
+        let folder=cache_dir(cache_root,repo)?;
+        let mut keys=BTreeSet::new();
+        for field in ["pages","trash","pageHistory"] {
+            for row in document[field].as_array().into_iter().flatten(){
+                let page=if field=="pageHistory"{&row["page"]}else{row};
+                let key=page["canvasFile"].as_str().filter(|k|files::valid_hash(k)).ok_or("Invalid canvas file")?;
+                keys.insert(key.to_owned());
+            }
+        }
+        for key in keys {
+            let name=format!("canvas-{key}.json");
+            if fs::read(folder.join(&name)).is_ok_and(|bytes|digest(&bytes)==key){continue;}
+            let sha=git_sha(&blobs[&key])?;
+            let bytes=raw_file(client.get(format!("{url}/git/blobs/{sha}")).bearer_auth(token)).await?;
+            if digest(&bytes)!=key{return Err("Invalid downloaded canvas".into());}
+            cache_file(&folder,&name,&bytes).map_err(|e|e.to_string())?;
+        }
+        crate::page_storage::expand(&mut document,|key|fs::read(folder.join(format!("canvas-{key}.json"))).map_err(|e|e.to_string()))?;
+    }
     files::visit_attachments(&mut document, |value, _| {
         let attachment: Attachment =
             serde_json::from_value(value.clone()).map_err(|_| "Invalid attachment.")?;
@@ -438,6 +461,9 @@ fn asset_entry(path: &str, sha: Option<&str>) -> Value {
 fn historic_references(document: &[u8]) -> Result<BTreeMap<String, String>, String> {
     let mut document: Value =
         serde_json::from_slice(document).map_err(|_| "Invalid project revision.")?;
+    if document["version"]==2 {
+        return serde_json::from_value(document["historicAssets"].clone()).map_err(|e| e.to_string());
+    }
     let mut refs = BTreeMap::new();
     visit_sources(&mut document, |source, _| {
         if let Some(reference) = source.strip_prefix(IMAGE_REF) {
@@ -487,11 +513,12 @@ pub(super) async fn save_with_assets(
         StatusCode::NOT_FOUND | StatusCode::CONFLICT
     ) && expected.is_none()
     {
+        if assets.is_empty() { return Ok(None); }
         return Err("Create a README in the private repository to initialize its default branch before saving a project with files.".into());
     }
     let branch_head: Value = checked(response)?.json().await.map_err(connection_error)?;
-    let mut parent = git_sha(&branch_head["commit"]["sha"])?.to_owned();
-    let mut base_tree = git_sha(&branch_head["commit"]["commit"]["tree"]["sha"])?.to_owned();
+    let parent = git_sha(&branch_head["commit"]["sha"])?.to_owned();
+    let base_tree = git_sha(&branch_head["commit"]["commit"]["tree"]["sha"])?.to_owned();
     let root = tree(client, token, url, &base_tree).await?;
     let actual = root
         .iter()
@@ -501,12 +528,20 @@ pub(super) async fn save_with_assets(
         return Err("Online save conflict: GitHub already has a different project revision. Save as Local to keep your edits, then open or reload the online project.".into());
     }
 
+    let mut stored_pages = BTreeMap::new();
     let mut stored = BTreeMap::new();
     if let Some(hidden) = root
         .iter()
         .find(|entry| entry.path == ".tenkivo" && entry.kind == "tree")
     {
         let directories = tree(client, token, url, &hidden.sha).await?;
+        if let Some(dir) = directories.iter().find(|e| e.path=="pages" && e.kind=="tree") {
+            for entry in tree(client,token,url,&dir.sha).await? {
+                if let Some(key)=entry.path.strip_suffix(".json").filter(|k| files::valid_hash(k)) {
+                    stored_pages.insert(key.to_owned(),entry.sha);
+                }
+            }
+        }
         for (name, prefix) in [("images", IMAGE_DIR), ("files", files::FILE_DIR)] {
             if let Some(directory) = directories
                 .iter()
@@ -532,9 +567,7 @@ pub(super) async fn save_with_assets(
             }
         }
     }
-    if stored.is_empty() && assets.is_empty() {
-        return Ok(None);
-    }
+
     enum Source<'a> {
         Image(&'a [u8]),
         File(&'a str, Option<&'a str>),
@@ -570,7 +603,7 @@ pub(super) async fn save_with_assets(
         .map(|path| asset_entry(path, None))
         .collect();
     let mut resolved = BTreeMap::new();
-    let mut archive_entries = Vec::new();
+
     for (path, source) in candidates {
         let retained = assets.retained.contains(&path);
         if let Some(sha) = stored.get(&path) {
@@ -603,23 +636,9 @@ pub(super) async fn save_with_assets(
         if retained {
             entries.push(asset_entry(&path, Some(&sha)));
         } else {
-            archive_entries.push(asset_entry(&path, Some(&sha)));
-            entries.push(asset_entry(&path, None));
+            entries.push(asset_entry(&format!(".tenkivo/history-only/{sha}"), Some(&sha)));
         }
         resolved.insert(path, sha);
-    }
-    // Images known only to local page history need a parent commit to keep their blobs reachable.
-    if !archive_entries.is_empty() {
-        (parent, base_tree) = publish_tree(
-            client,
-            token,
-            url,
-            &parent,
-            &base_tree,
-            archive_entries,
-            "Archive files used by Tenkivo page history",
-        )
-        .await?;
     }
     let mut document: Value =
         serde_json::from_str(document).map_err(|_| "Invalid project document.")?;
@@ -645,7 +664,41 @@ pub(super) async fn save_with_assets(
         value["shared"]["blob"] = json!(sha);
         Ok(())
     })?;
-    let document = serde_json::to_string(&document).map_err(|error| error.to_string())?;
+    let refs = historic_references(&serde_json::to_vec(&document).map_err(|e| e.to_string())?)?;
+    let bodies=crate::page_storage::split(&mut document)?;
+    let mut paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for page in document["pages"].as_array().into_iter().flatten() {
+        let id=page["id"].as_str().ok_or("Missing page ID")?;
+        let key=page["canvasFile"].as_str().ok_or("Missing canvas reference")?;
+        paths.entry(key.into()).or_default().push(digest(id.as_bytes()));
+    }
+    let previous_index = if !stored_pages.is_empty() {
+        let rev=expected.ok_or("Missing project revision")?;
+        let previous=raw_file(client.get(format!("{url}/git/blobs/{rev}")).bearer_auth(token)).await?;
+        let mut manifest:Value=serde_json::from_slice(&previous).map_err(|e|e.to_string())?;
+        manifest["canvasBlobs"].take()
+    } else {Value::Null};
+    let mut blobs=BTreeMap::new();
+    for (key, bytes) in bodies {
+        let sha=if let Some(existing)=previous_index[&key].as_str().filter(|s|valid_git_sha(s)) {
+            existing.to_owned()
+        } else {
+            if bytes.len()>GITHUB_FILE_LIMIT {return Err("A single canvas exceeds GitHub's file size limit.".into());}
+            let blob=git_write(client.post(format!("{url}/git/blobs")).bearer_auth(token),
+                json!({"content":STANDARD.encode(bytes),"encoding":"base64"})).await?;
+            git_sha(&blob["sha"])?.to_owned()
+        };
+        for name in paths.remove(&key).unwrap_or_else(||vec![key.clone()]) {
+            if stored_pages.remove(&name).as_ref()!=Some(&sha) {
+                entries.push(asset_entry(&format!(".tenkivo/pages/{name}.json"),Some(&sha)));
+            }
+        }
+        blobs.insert(key,sha);
+    }
+    for key in stored_pages.keys(){entries.push(asset_entry(&format!(".tenkivo/pages/{key}.json"),None));}
+    document["canvasBlobs"]=json!(blobs);
+    document["historicAssets"]=json!(refs);
+    let document = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
     if document.len() > GITHUB_FILE_LIMIT {
         return Err("GitHub cannot store a project document larger than 100 MiB.".into());
     }

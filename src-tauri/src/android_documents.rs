@@ -30,7 +30,14 @@ pub(super) async fn open_project(app: tauri::AppHandle, path: String) -> Result<
     } else {
         std::fs::File::open(super::project_file(&path)?).map_err(|e| e.to_string())?
     };
-    Ok(reader_document(std::io::BufReader::new(file))?.to_string())
+    let mut doc=reader_document(std::io::BufReader::new(file))?;
+    if doc["version"]==2 && path.starts_with("content://") {
+        return Err("This project uses a separate pages folder. Export a project ZIP from Tenkivo, extract it, and open the portable .tkv in Reader.".into());
+    }
+    let folder=std::path::Path::new(&path).with_extension("pages");
+    crate::page_storage::expand(&mut doc,|key|std::fs::read(folder.join(format!("{key}.json"))).map_err(|e|e.to_string()))?;
+    crate::page_storage::local_images(&mut doc,&folder,false)?;
+    Ok(doc.to_string())
 }
 #[tauri::command]
 pub(super) async fn save_project(app: tauri::AppHandle, path: String, document: String) -> Result<(), String> {
