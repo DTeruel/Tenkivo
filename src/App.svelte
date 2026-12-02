@@ -90,7 +90,7 @@
     recordActivity('Settings','The opening mode prompt will appear on the next manual switch to edit mode.');
   }
   function requestEditing(){
-    if(androidViewer)return;
+    if(androidViewer || download)return;
     const canChooseOpeningMode=!onlineProject || (onlineIdentity && onlineProject.writable);
     if(canChooseOpeningMode && !openingModePromptShown && localStorage.getItem('studio-hide-opening-mode-prompt')!=='true'){
       openingModePromptShown=true;
@@ -170,6 +170,7 @@
       departments:catalog.map(({id,name})=>({id,name}))};
   }
   function copyPage(p:Page,event?:ClipboardEvent){
+    if(download)return;
     const selection=collectSelection(p,p.items.map(item=>item.id),false)??{
       token:'Tenkivo page '+crypto.randomUUID(),pageId:p.id,roots:[],items:[],connections:[],cut:false,pastes:0
     };
@@ -386,6 +387,7 @@
       (target instanceof Element && !!target.closest('textarea,input,select,[contenteditable]:not([contenteditable=false]),audio,video'));
   }
   function copyObjects(cut:boolean,event?:ClipboardEvent){
+    if(waitingCanvas || (download && focusArea!=='canvas'))return;
     if(event && (canvasClipboardBlocked(event.target) || window.getSelection()?.isCollapsed===false))return;
     if(event && !cut && focusArea==='tree' && event.target instanceof Element){
       const id=event.target.closest<HTMLElement>('[data-page]')?.dataset.page;
@@ -537,7 +539,8 @@
     const names=editors.map(editor=>'@'+editor.login).join(', ');
     return names+(editors.length===1?' is editing this page':' are editing this page');
   }
-  const canSaveProject=$derived(!busy && (!onlineProject || !!(account && onlineProject.writable)));
+  let download=$state.raw<Download>();
+  const canSaveProject=$derived(!download && !busy && (!onlineProject || !!(account && onlineProject.writable)));
   function refreshOnlineProject(){
     if(!onlineProject || busy || restoringAccount)return;
     if(account)void accessOnline('reload');
@@ -712,7 +715,7 @@
       }else{
         await startProjectTransition(action==='reload'?'Refreshing project…':'Opening project…');
         const {document,...remote}=await invoke<Omit<OnlineProject,'repo'> & {document:string}>('online_open',{repo,branch:action==='reload'?onlineProject?.branch:selectedBranch??null});
-        await load(document,'',{repo,...remote});
+        await startOnlineLoad(document,{repo,...remote});
         status='Online project opened · '+repo;
       }
       onlineRepo=repo;
@@ -726,6 +729,7 @@
     finally{onlineWorking=false;busy=false;projectTransition='';}
   }
   async function saveAsLocal(copyOnly=false){
+    if(download)return;
     if(busy || !onlineProject)return;
     const repo=onlineProject.repo;
     const wasEditing=editing;
@@ -1078,14 +1082,14 @@
       .map(id=>users.find(user=>user.id===id)).find(Boolean);
   }
   function applyProjectOpeningMode(){
-    if(androidViewer)return;
+    if(androidViewer || download)return;
     if(!openingEditPending || restoringAccount)return;
     openingEditPending=false;
     if(welcome || editing || projectOpeningMode!=='edit')return;
     selectEditor(true);
   }
   function selectEditor(automatic=false){
-    if(androidViewer)return;
+    if(androidViewer || download)return;
     if(onlineProject && !onlineIdentity){showGitHubAccount();return;}
     if(onlineProject && !onlineProject.writable){status='Reload the project after signing in with write access.';return;}
     const users=[...(onlineIdentity?[onlineIdentity]:[]),...project.users??[]];
@@ -1580,7 +1584,7 @@
   }
   function resetEdits(saved:boolean){
     changedBy.clear();
-    if(androidViewer){revisions=[];revisionCount=0;revision=0;savedRevision=undefined;pending=false;typingField=null;dirty=false;return;}
+    if(androidViewer || download){revisions=[];revisionCount=0;revision=0;savedRevision=undefined;pending=false;typingField=null;dirty=false;return;}
     if(saved && !project.pageHistory){
       project.pageHistory=[...project.pages,...project.trash??[]].map(p=>versionFor(p,null));
     }
@@ -1978,7 +1982,7 @@
     else if(insertUrl(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'),x,y))return;
     else void importImages([...e.dataTransfer.files],x,y);
   }
-  function newProject(){if(androidViewer)return;section='';
+  function newProject(){if(androidViewer || download)return;section='';
     creationError='';draftUsers=[];draftName='';draftDescription='';draftCatalog=[];selectedTagPreset='';ask('New project');
   }
   function ask(type:string){dialogType=type;name='';dialog.showModal();}
@@ -2023,7 +2027,7 @@
       if(!await confirmUnsaved('close'))return;
       await startProjectTransition('Closing project…');
       openingEditPending=false;
-      stopDrawing();welcome=true;welcomeError='';path='';onlineProject=undefined;status='';editing=false;
+      download=undefined;stopDrawing();welcome=true;welcomeError='';path='';onlineProject=undefined;status='';editing=false;
       project=initial;current=initial.pages[0].id;resetViews();resetEdits(true);
       inline='';frameOnly='';titleId='';playing='';range=undefined;marquee=undefined;
       gesture=undefined;drag=undefined;liveBox=undefined;
@@ -2053,7 +2057,70 @@
     const p=page(name.trim());p.parentId=pageParent;project.pages.push(p);await navigate(p);
     change();dialog.close();
   }
-  async function load(raw:string,location:string,remote?:OnlineProject){
+  type StoredPage=Page & {canvasFile:string};
+  type Download={remote:OnlineProject;groups:Map<string,StoredPage[]>;blobs:Record<string,string>;live:Map<string,string>;archive?:()=>void;total:number;done:number;error:string};
+
+  const waitingCanvas=$derived(!!download?.groups.has(download.live.get(current)??''));
+  async function startOnlineLoad(raw:string,remote:OnlineProject){
+    const manifest=JSON.parse(raw);
+    if(manifest.version!==2){await load(raw,'',remote);return;}
+    const groups=new Map<string,StoredPage[]>(), live=new Map<string,string>();
+    const blobs=manifest.canvasBlobs;
+    function placeholder(p:StoredPage){
+      const key=p.canvasFile;
+      if(!/^[a-f0-9]{64}$/.test(key) || !/^[a-f0-9]{40}$/.test(blobs?.[key]))throw Error('Invalid canvas index.');
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key)!.push(p);
+      const {canvasFile,connections,...head}=p;
+      return {...head,items:[]};
+    }
+    const skeleton:Project={...manifest,version:1,pages:manifest.pages.map((p:StoredPage)=>{live.set(p.id,p.canvasFile);return placeholder(p);}),
+      trash:manifest.trash?.map(placeholder),pageHistory:manifest.pageHistory?.map((v:PageVersion)=>({...v,page:placeholder(v.page as StoredPage)}))};
+    delete (skeleton as Project & {canvasBlobs?:unknown}).canvasBlobs;
+    delete (skeleton as Project & {historicAssets?:unknown}).historicAssets;
+    const job:Download={remote,groups,blobs,live,total:groups.size,done:0,error:'',archive:()=>{project.trash=manifest.trash;project.pageHistory=manifest.pageHistory;}};
+    download=job;
+    try{await load(JSON.stringify(skeleton),'',remote,true);}
+    catch(error){download=undefined;throw error;}
+    void fetchCanvases(job);
+  }
+  async function fetchCanvases(job:Download){
+    try{
+      while(job.groups.size && download===job){
+        const selected=job.live.get(current);
+        const key=selected && job.groups.has(selected)?selected:job.groups.keys().next().value!;
+        const items=JSON.parse(await invoke<string>('online_canvas',{repo:job.remote.repo,branch:job.remote.branch,key,blob:job.blobs[key]}));
+        if(download!==job)return;
+        const rows=job.groups.get(key)!;
+        for(const row of rows){
+          const {canvasFile,...head}=row;
+          const page={...head,items:rows.length===1?items:structuredClone(items)};
+          const single:Project={version:1,name:'',pages:[{...page,parentId:undefined}]};
+          migrateLegacyDiagrams(single);
+          if(!validProject(single))throw Error('Invalid canvas: '+row.name);
+          Object.assign(row,single.pages[0],{parentId:head.parentId});
+          delete (row as Partial<StoredPage>).canvasFile;
+        }
+        // Match live and archived entries independently; a page can have many revisions.
+        for(const p of project.pages){
+          if(job.live.get(p.id)===key)Object.assign(p,rows.find(r=>r.id===p.id)!);
+        }
+        job.groups.delete(key);
+        job={...job,done:job.done+1};
+        download=job;
+        if(job.live.get(current)===key){await tick();if(download===job && job.live.get(current)===key)fit();}
+      }
+      if(download!==job)return;
+      // History and trash retain their own metadata even when they share a canvas body.
+      if(job.archive)job.archive();
+      checkOnlineAttachments(project);
+      download=undefined;resetEdits(true);applyProjectOpeningMode();
+    }catch(error){
+      if(download!==job)return;
+      download={...job,error:String(error)};recordError('Download project canvases',error);
+    }
+  }
+  async function load(raw:string,location:string,remote?:OnlineProject,progressive=false){
     if(!raw.trim())throw Error('This project file is empty. Create a new project or open a saved copy.');
     await openingStage(55,'Reading pages…');
     const data:unknown=JSON.parse(raw);
@@ -2064,6 +2131,7 @@
     if(!validProject(data))throw Error('Unsupported or invalid project.');
     if(remote)checkOnlineAttachments(data);
     await openingStage(90,'Preparing canvas…');
+    if(!progressive)download=undefined;
     project=data;path=location;onlineProject=remote;welcome=false;
     if(remote)rememberOnlineProject(remote);else rememberProject(location);
     dirty=false;editorId='';editing=false;resetViews();restoreProjectView();await navigate(project.pages[0]);resetEdits(true);status='Project opened';
@@ -2092,7 +2160,7 @@
     return ()=>clearInterval(timer);
   });
   async function saveFile(){
-    if(androidViewer)return;
+    if(androidViewer || download)return;
     if(busy)return;busy=true;
     try{
       const remote=onlineProject;
@@ -2176,7 +2244,7 @@
     if(!await ensureExportSaved())throw Error(status || 'Unable to save the updated references.');
   }
   function keys(e:KeyboardEvent){
-    if(androidViewer)return;
+    if(androidViewer || download)return;
     if((showClosing || projectTransition) && !document.querySelector('dialog[open]')){e.preventDefault();return;}
     if(cropping && !document.querySelector('dialog[open]')){
       if(e.key==='Escape' || (e.key==='Enter' && !e.ctrlKey && !e.metaKey && !e.altKey)){
@@ -2510,7 +2578,7 @@
   </details>
 {/snippet}
 <svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt')altHeld=false;}} onblur={()=>{altHeld=false;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
-<div class="studio" data-theme={theme} class:launcher={welcome} class:android-viewer={androidViewer}>
+<div class="studio" data-theme={theme} class:launcher={welcome} class:android-viewer={androidViewer} class:downloading={!!download}>
   {#if showClosing || projectTransition}
     <div class="closing-overlay"><div class="project-progress"><span role="status">{showClosing?'Closing '+appName+'…':projectTransition}</span>{#if projectOpening}<span>{openingLabel} · {openingPercent}%</span><progress max="100" value={openingPercent} aria-label="Opening project"></progress>{:else}<progress aria-label={showClosing?'Closing '+appName:projectTransition}></progress>{/if}</div></div>
   {/if}
@@ -2556,9 +2624,9 @@
       </div>
     </main>
   {:else}
-  {#if androidViewer}
+  {#if androidViewer || download}
     <header class="viewer-header">
-      <button onclick={()=>mobilePages.showModal()}>☰ Pages</button>
+      {#if androidViewer}<button onclick={()=>mobilePages.showModal()}>☰ Pages</button>{/if}
       <strong title={project.name}>{project.name}</strong>
       {@render updatesButton()}
       <button onclick={closeProject}>Close</button>
@@ -2629,7 +2697,7 @@
   </div>
   {/if}
   <div class="workspace">
-  {#if !androidViewer}
+  {#if !androidViewer && !download}
   <DockPanel name="AI Image Generator" panelClass="ai-images" rank={dockOrder.indexOf('ai-images')} slot={collapsedSlot('ai-images',imagesSide)} onreorder={reorderDock} bind:side={imagesSide} bind:open={imagesOpen}>
     {#key projectViewKey()}
       <AiImages enabled={editing && !folderIndex} destination={()=>{const page=board;
@@ -2668,8 +2736,10 @@
         {:else}{#if searchQuery.trim()}<small>No matches</small>{/if}{/each}
       </div>
   </DockPanel>
+  {/if}
+  {#if !androidViewer}
   <DockPanel name="Pages" panelClass="sidebar" rank={dockOrder.indexOf('sidebar')} slot={collapsedSlot('sidebar',pagesSide)} onreorder={reorderDock} bind:side={pagesSide} bind:open={pagesOpen}>
-    <div class="project-heading"><h2>{project.name}</h2><button aria-label="Project settings" title="Project settings" onclick={projectOptions}>⚙</button></div>
+    <div class="project-heading"><h2>{project.name}</h2><button aria-label="Project settings" title="Project settings" disabled={!!download} onclick={projectOptions}>⚙</button></div>
     <div class="pages-tools"><span class="section">Pages</span><button title="Add root page" aria-label="Add root page" disabled={!editing} onclick={()=>newPage()}>+</button></div>
     <div class="page-scroll">
     {#each visiblePageRows as {p,depth} (p.id)}
@@ -2713,11 +2783,11 @@
     <span class="section">{folderIndex?'Folder':'Canvas'}</span>
     {#if board.folder && board.items.length}<button onclick={()=>{ids=[];folderCanvas=folderIndex?current:'';}}>{folderIndex?'View canvas':'Folder contents'}</button>{/if}
     <span class="editing-presence" aria-live="polite">{#if editorsByPage.get(current)?.length}{editingNotice(editorsByPage.get(current)!)}{/if}</span>
-    {#if !androidViewer && !editing}<span class="read-caption">Editing is locked</span><button class="enable-edit" onclick={toggleEdit}>Enable editing <kbd>E</kbd></button>{/if}
+    {#if !androidViewer && !download && !editing}<span class="read-caption">Editing is locked</span><button class="enable-edit" onclick={toggleEdit}>Enable editing <kbd>E</kbd></button>{/if}
   </div><h1>{board.name}</h1></div></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="canvas-area" data-toolbar-side={androidViewer?'bottom':canvasToolbarSide} bind:this={canvasArea}>
-    {#if folderIndex}
+    {#if waitingCanvas}<div class="pending-canvas" role="status">{download?.error ? "Canvas unavailable" : "Loading canvas…"}</div>{:else if folderIndex}
       <div class="folder-index">
         {#if board.description?.trim() || editing}
           <div class="folder-description">
@@ -2733,7 +2803,7 @@
         {:else}<p>{project.pages.some(p=>p.parentId===current)?'No children match the current filters.':'This folder is empty.'}</p>{/each}
         </section>
         {@render references(true)}
-        {#if !androidViewer}{@render conversations(board,true)}{/if}
+        {#if !androidViewer && !download}{@render conversations(board,true)}{/if}
       </div>
     {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -2800,7 +2870,7 @@
                 <div class="body" use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}}>{#each textParts(o) as part}<span style={part.css}>{#if part.to}<button class="inline-link" title={labelFor(part.to)} onclick={()=>follow(part.to!)}>{part.text}</button>{:else}{part.text}{/if}</span>{/each}</div>
               {/if}
             {/if}
-            {#if !androidViewer && o.threads?.length}<button class="comment-pin" title="Open conversations" aria-label={'Open conversations on '+o.name} onclick={()=>showComments(o)}>
+            {#if !androidViewer && !download && o.threads?.length}<button class="comment-pin" title="Open conversations" aria-label={'Open conversations on '+o.name} onclick={()=>showComments(o)}>
               <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3.5h12a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H8L3 18v-4a2 2 0 0 1-1-1.7V5a1.5 1.5 0 0 1 2-1.5Z"/></svg></button>{/if}
             {#if destination}<button class="object-link" title={'Open '+labelFor(destination)} aria-label={'Open '+labelFor(destination)} onclick={()=>follow(destination)}>↗</button>{/if}
           </div>
@@ -2840,7 +2910,7 @@
     </div>
     {/if}
     <footer class="canvas-toolbar" aria-label="Canvas toolbar">
-    {#if !androidViewer}
+    {#if !androidViewer && !download}
     <button class="panel-grip canvas-toolbar-grip" aria-label="Move canvas toolbar"
       title="Drag the toolbar to a canvas edge, or use the arrow keys"
       onpointerdown={beginCanvasDock} onpointermove={moveCanvasDock} onpointerup={finishCanvasDock}
@@ -2858,7 +2928,7 @@
     </details>
     <button aria-label="Forward" title="Forward (Ctrl+Shift+Right)" disabled={cursor>=history.length-1} onclick={()=>travel(1)}>→</button>
     </div>
-    {#if !androidViewer}<span class="divider" aria-hidden="true"></span>
+    {#if !androidViewer && !download}<span class="divider" aria-hidden="true"></span>
     <button aria-label="Undo" title="Undo (Ctrl/Cmd + Z)" disabled={!editing || revision===0} onclick={()=>restoreEdit(-1)}>↶</button>
     <button aria-label="Redo" title="Redo (Ctrl/Cmd + Shift + Z)" disabled={!editing || revision>=revisionCount-1} onclick={()=>restoreEdit(1)}>↷</button>
     {/if}
@@ -2866,7 +2936,7 @@
     {#if !folderIndex}<button aria-label="Zoom out" onclick={()=>scale(.8)}>−</button>
     <span>{Math.round(zoom*100)}%</span>
     <button aria-label="Zoom in" onclick={()=>scale(1.25)}>+</button>
-    <button onclick={()=>fit()}>Fit {#if !androidViewer}<kbd>F</kbd>{/if}</button>{/if}
+    <button onclick={()=>fit()}>Fit {#if !androidViewer && !download}<kbd>F</kbd>{/if}</button>{/if}
     </footer>
     {#if dockDrag?.moving}
       {#each canvasEdges as edge}
@@ -2896,7 +2966,7 @@
         {/each}
       </section>
   {/snippet}
-  {#if !androidViewer}
+  {#if !androidViewer && !download}
   <DockPanel name="Inspector" panelClass="inspector" rank={dockOrder.indexOf('inspector')} slot={collapsedSlot('inspector',inspectorSide)} onreorder={reorderDock} bind:side={inspectorSide} bind:open={inspectorOpen}>
     {#if !folderIndex && selectedConnection && arrows.some(a=>a.id===selectedConnection)}<h2>Connection</h2><button disabled={!editing} onclick={deleteConnection}>Delete connection</button>
     {:else if !folderIndex && active}<h2>{active.kind}</h2>
@@ -2938,7 +3008,7 @@
   </DockPanel>
   {/if}
   </div>
-  {#if menu && !androidViewer}
+  {#if menu && !androidViewer && !download}
     <div class="app-menu" style:left={menu.x+'px'} style:top={Math.max(0,menu.y)+'px'} style:max-height={'calc(100dvh - '+(Math.max(0,menu.y)+8)+'px)'}>
       {#if menu.page}
         {@const target=menu.page}
@@ -3012,10 +3082,14 @@
       {/if}
     </div>
   {/if}
-  <div class="status" role="status"><i></i>{#if status==='PDF exported' && exportedPdf}
+  <div class="status" role="status"><i></i>{#if download}
+    <progress aria-label="Loading project canvases" value={download.done} max={download.total}></progress>
+    {#if download.error}<button title={download.error} onclick={()=>{if(download){download={...download,error:''};void fetchCanvases(download);}}}>Retry download</button>{:else}Loading canvases…{/if}
+    <span>{download.done} / {download.total}</span>
+    {:else if status==='PDF exported' && exportedPdf}
     <button class="export-result" title="Open exported PDF" onclick={()=>openExport(false)}>PDF exported ↗</button>
     <button class="export-result" onclick={()=>openExport(true)}>Open folder</button>
-    {:else}{status || (onlineProject?'GitHub · '+onlineProject.repo:'Local project')}{/if} <span>{board.items.length} objects</span></div>
+    {:else}{status || (onlineProject?'GitHub · '+onlineProject.repo:'Local project')}{/if} {#if !download}<span>{board.items.length} objects</span>{/if}</div>
   {/if}
   <dialog bind:this={fileDialog} oncancel={e=>{if(copying)e.preventDefault();}}>
     <h2>Add to canvas</h2><p>{incoming.length===1?incoming[0]:incoming.length+' items selected'}</p>

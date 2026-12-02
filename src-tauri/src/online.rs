@@ -557,16 +557,15 @@ pub async fn online_open(
         )
         .await?
     };
-    let document = images::hydrate(
-        &state.cache_root,
-        &details.full_name,
-        &client,
-        &token,
-        &url,
-        &branch,
-        &decoded,
-    )
-    .await?;
+    #[cfg(target_os = "android")]
+    let manifest = crate::android_documents::reader_document(decoded.as_slice())?;
+    #[cfg(not(target_os = "android"))]
+    let manifest: Value = serde_json::from_slice(&decoded).map_err(|e| e.to_string())?;
+    let document = if manifest["version"] == 2 {
+        manifest.to_string()
+    } else {
+        images::hydrate(&state.cache_root, &details.full_name, &client, &token, &url, &branch, &decoded).await?
+    };
     Ok(RemoteProject {
         document,
         sha: sha.into(),
@@ -579,6 +578,17 @@ pub async fn online_open(
 pub struct SavedProject {
     sha: String,
     branch: String,
+}
+
+#[tauri::command]
+pub async fn online_canvas(state: State<'_, Online>,repo:String,branch:String,key:String,blob:String)->Result<String,String>{
+    if !files::valid_hash(&key) || !images::valid_git_sha(&blob){return Err("Invalid online canvas reference.".into());}
+    let token=token(&state).await?;
+    let url=repository_url(&repo)?;
+    let document=json!({"version":2,"canvasBlobs":{(key.clone()):blob},"pages":[{"canvasFile":key}]});
+    let raw=images::hydrate(&state.cache_root,&repo,&client()?,&token,&url,&branch,&serde_json::to_vec(&document).map_err(|e|e.to_string())?).await?;
+    let mut result:Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+    Ok(result["pages"][0]["items"].take().to_string())
 }
 
 #[tauri::command]

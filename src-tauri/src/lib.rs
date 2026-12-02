@@ -313,6 +313,7 @@ pub fn run() {
             online::online_restore,
             online::online_sign_out,
             online::online_open,
+            online::online_canvas,
             online::online_save,
             online::history_file_sizes,
             history_cleanup::cleanup_local_history,
