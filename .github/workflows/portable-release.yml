@@ -13,110 +13,9 @@ permissions:
   contents: write
 
 jobs:
-  macos:
-    runs-on: macos-15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Build universal macOS disk image
-        env:
-          TENKIVO_GITHUB_CLIENT_ID: ${{ vars.TENKIVO_GITHUB_CLIENT_ID }}
-          APPLE_SIGNING_IDENTITY: '-'
-        run: |
-          rustup update stable
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          npm install --global pnpm@11.25.0
-          pnpm install --frozen-lockfile
-          pnpm desktop build --target universal-apple-darwin --bundles dmg
-          git diff --exit-code -- src-tauri/Cargo.lock
-          set -- src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-          test "$#" -eq 1
-          test -f "$1"
-          dmg="$RUNNER_TEMP/Tenkivo-macOS.dmg"
-          cp "$1" "$dmg"
-          hdiutil verify "$dmg"
-          mountpoint=$(mktemp -d "$RUNNER_TEMP/tenkivo-dmg.XXXXXX")
-          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
-          trap 'hdiutil detach "$mountpoint"' EXIT
-          test "$(readlink "$mountpoint/Applications")" = /Applications
-          app="$mountpoint/Tenkivo.app"
-          plist="$app/Contents/Info.plist"
-          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")
-          test "v$version" = "$GITHUB_REF_NAME"
-          binary=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
-          lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
-          codesign --verify --strict --deep "$app"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-universal
-          path: ${{ runner.temp }}/Tenkivo-macOS.dmg
-          if-no-files-found: error
-
-  android:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Build Tenkivo Reader for Android
-        env:
-          TENKIVO_GITHUB_CLIENT_ID: ${{ vars.TENKIVO_GITHUB_CLIENT_ID }}
-        run: |
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.16248370"
-          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
-          rustup update stable
-          rustup target add aarch64-linux-android
-          npm install --global pnpm@11.25.0
-          pnpm install --frozen-lockfile
-          chmod +x src-tauri/gen/android/gradlew
-          pnpm desktop android build --apk --target aarch64
-          git diff --exit-code -- src-tauri/Cargo.lock
-      - name: Sign and verify the Reader APK
-        env:
-          KEYSTORE_BASE64: ${{ secrets.TENKIVO_ANDROID_KEYSTORE }}
-          KEYSTORE_PASSWORD: ${{ secrets.TENKIVO_ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          : "${KEYSTORE_BASE64:?Set the TENKIVO_ANDROID_KEYSTORE repository secret}"
-          : "${KEYSTORE_PASSWORD:?Set the TENKIVO_ANDROID_KEYSTORE_PASSWORD repository secret}"
-          umask 077
-          store=$(mktemp)
-          trap 'rm -f "$store"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
-          set -- src-tauri/gen/android/app/build/outputs/apk/*/release/*-unsigned.apk
-          test "$#" -eq 1 && test -f "$1"
-          tools="$ANDROID_HOME/build-tools/37.0.0"
-          apk="$RUNNER_TEMP/Tenkivo-Reader.apk"
-          "$tools/apksigner" sign --ks "$store" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out "$apk" "$1"
-          "$tools/apksigner" verify "$apk"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/reader-badging.txt"
-          grep -F "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/reader-badging.txt"
-          grep -Fx "application-label:'Tenkivo Reader'" "$RUNNER_TEMP/reader-badging.txt"
-          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/reader-badging.txt"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-reader
-          path: ${{ runner.temp }}/Tenkivo-Reader.apk
-          if-no-files-found: error
-
   portable:
-    needs: [macos, android]
+    permissions:
+      contents: read
     runs-on: windows-2025
     defaults:
       run:
@@ -174,6 +73,137 @@ jobs:
           if ($binary.Length -gt 128MB) { throw 'Executable exceeds the updater download limit.' }
           Copy-Item -LiteralPath $binary.FullName -Destination "$env:RUNNER_TEMP/Tenkivo.exe"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: ${{ runner.temp }}/Tenkivo.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/tenkivo-release-notes.md
+          if-no-files-found: error
+
+  macos:
+    needs: portable
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build universal macOS disk image
+        env:
+          TENKIVO_GITHUB_CLIENT_ID: ${{ vars.TENKIVO_GITHUB_CLIENT_ID }}
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm desktop build --target universal-apple-darwin --bundles dmg
+          git diff --exit-code -- src-tauri/Cargo.lock
+          set -- src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          test "$#" -eq 1
+          test -f "$1"
+          dmg="$RUNNER_TEMP/Tenkivo-macOS.dmg"
+          cp "$1" "$dmg"
+          hdiutil verify "$dmg"
+          mountpoint=$(mktemp -d "$RUNNER_TEMP/tenkivo-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          test "$(readlink "$mountpoint/Applications")" = /Applications
+          app="$mountpoint/Tenkivo.app"
+          plist="$app/Contents/Info.plist"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")
+          test "v$version" = "$GITHUB_REF_NAME"
+          binary=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
+          lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
+          codesign --verify --strict --deep "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: ${{ runner.temp }}/Tenkivo-macOS.dmg
+          if-no-files-found: error
+
+  android:
+    needs: macos
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Build Tenkivo Reader for Android
+        env:
+          TENKIVO_GITHUB_CLIENT_ID: ${{ vars.TENKIVO_GITHUB_CLIENT_ID }}
+        run: |
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.16248370"
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          rustup update stable
+          rustup target add aarch64-linux-android
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          chmod +x src-tauri/gen/android/gradlew
+          pnpm desktop android build --apk --target aarch64
+          git diff --exit-code -- src-tauri/Cargo.lock
+      - name: Sign and verify the Reader APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TENKIVO_ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.TENKIVO_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          : "${KEYSTORE_BASE64:?Set the TENKIVO_ANDROID_KEYSTORE repository secret}"
+          : "${KEYSTORE_PASSWORD:?Set the TENKIVO_ANDROID_KEYSTORE_PASSWORD repository secret}"
+          umask 077
+          store=$(mktemp)
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
+          set -- src-tauri/gen/android/app/build/outputs/apk/*/release/*-unsigned.apk
+          test "$#" -eq 1 && test -f "$1"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="$RUNNER_TEMP/Tenkivo-Reader.apk"
+          "$tools/apksigner" sign --ks "$store" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out "$apk" "$1"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/reader-badging.txt"
+          grep -F "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/reader-badging.txt"
+          grep -Fx "application-label:'Tenkivo Reader'" "$RUNNER_TEMP/reader-badging.txt"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/reader-badging.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-reader
+          path: ${{ runner.temp }}/Tenkivo-Reader.apk
+          if-no-files-found: error
+
+  release:
+    needs: android
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}
       - uses: actions/download-artifact@v4
         with:
           name: macos-universal
