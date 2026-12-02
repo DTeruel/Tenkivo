@@ -152,7 +152,8 @@ jobs:
           java-version: '21'
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-37 build-tools;37.0.0 ndk;30.0.16248370'
+          cmdline-tools-version: '15859902'
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;30.0.16248370'
       - name: Build Tenkivo Reader for Android
         env:
           TENKIVO_GITHUB_CLIENT_ID: ${{ vars.TENKIVO_GITHUB_CLIENT_ID }}
