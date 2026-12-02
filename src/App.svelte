@@ -3098,6 +3098,8 @@
   <dialog bind:this={dialog} class:project-transition-dialog={!!projectTransition && dialogType==='Online project' && onlineWorking} class:comments-dialog={dialogType==='Conversations'} class:shortcuts-dialog={dialogType==='Keyboard shortcuts'} oncancel={e=>{if((dialogType==='Online project' && onlineWorking) || (dialogType==='Clean up history' && cleanupWorking))e.preventDefault();}}>
     {#if ['Online project','GitHub account'].includes(dialogType)}
       {@render closePanel(()=>dialog.close(),busy || onlineWorking)}
+    {:else if dialogType==='Clean up history'}
+      {@render closePanel(()=>dialog.close(),busy || cleanupWorking)}
     {:else if ['Project settings','Keyboard shortcuts','Editor logs','Page history','Conversations'].includes(dialogType)}
       {@render closePanel(()=>dialog.close())}
     {/if}
@@ -3297,7 +3299,7 @@
       {/if}
     {/if}
     {#if cleanupError}<p role="alert">{cleanupError}</p>{/if}
-    <div class="dialog-actions"><button disabled={cleanupWorking || busy} onclick={()=>dialogType=cleanupPage?'Page history':'Project settings'}>Back</button>
+    <div class="dialog-actions">
       <button disabled={dirty || busy || cleanupWorking || !cleanupIds.length || !cleanupPreview} onclick={confirmCleanup}>Remove versions and unused files</button></div>
   {:else if dialogType==='Page history' && historyPage}
     {@const preview=chosenVersion?.page??historyPage}
