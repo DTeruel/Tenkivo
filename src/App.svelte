@@ -345,7 +345,7 @@
   }
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
-  function resetViews(){folderCanvas='';searchQuery='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
+  function resetViews(){folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
   function projectViewKey(){
     const identity=onlineProject
       ? ['online',onlineProject.repo.toLowerCase(),onlineProject.branch]
@@ -1366,6 +1366,8 @@
   }
   let searchQuery=$state('');
   let searchType=$state<'all'|'pages'|'folders'|'objects'>('all');
+  let searchTag=$state('');
+  const activeSearchTag=$derived(catalog.find(tag=>tag.id===searchTag)?.id);
   let searchOpen=$state(false);
   let imagesOpen=$state(localStorage.getItem('ai-images-open')==='true');
   let imagesSide=$state(localStorage.getItem('ai-images-side')==='left'?'left':'right');
@@ -1387,7 +1389,7 @@
   const searchResults=$derived.by(()=>{
     const query=searchQuery.trim().toLocaleLowerCase();
     const results:{label:string;detail:string;to:Destination;filtered:boolean;path:string}[]=[];
-    if(!query)return results;
+    if(!query && !activeSearchTag)return results;
     const paths=new Map<string,string>();
     for(const {p} of treeRows(project.pages)){
       const parent=p.parentId ? paths.get(p.parentId) : undefined;
@@ -1395,18 +1397,22 @@
     }
     for(const p of project.pages){
       const pagePath=paths.get(p.id)??p.name;
-      const pageFiltered=!matchesTags(pageTags.get(p.id)??[],filters);
+      const tags=pageTags.get(p.id)??[];
+      const pageFiltered=!matchesTags(tags,filters);
       const pageType=p.folder?'folders':'pages';
-      if((searchType==='all' || searchType===pageType) && p.name.toLocaleLowerCase().includes(query))
+      if((searchType==='all' || searchType===pageType) &&
+         (!activeSearchTag || tags.includes(activeSearchTag)) && p.name.toLocaleLowerCase().includes(query))
         results.push({label:p.name,detail:p.folder?'Folder':'Page',to:{pageId:p.id},filtered:pageFiltered,path:pagePath});
       if(searchType!=='all' && searchType!=='objects')continue;
       for(const o of p.items){
-        const index=o.kind==='Note'?o.body.toLocaleLowerCase().indexOf(query):-1;
-        const cell=o.tableRows?.flat().find(text=>text.toLocaleLowerCase().includes(query));
+        const objectTags=itemTags(o,p.id);
+        if(activeSearchTag && !objectTags.includes(activeSearchTag))continue;
+        const index=query && o.kind==='Note'?o.body.toLocaleLowerCase().indexOf(query):-1;
+        const cell=query?o.tableRows?.flat().find(text=>text.toLocaleLowerCase().includes(query)):undefined;
         if(o.name.toLocaleLowerCase().includes(query) || index>=0 || cell){
           const excerpt=index>=0?' · '+o.body.slice(Math.max(0,index-24),index+query.length+40):cell?' · '+cell.slice(0,80):'';
           results.push({label:o.name,detail:p.name+' · '+o.kind+excerpt,to:{pageId:p.id,itemId:o.id},
-            filtered:pageFiltered || !matchesTags(itemTags(o,p.id),filters),path:pagePath+' / '+o.name});
+            filtered:pageFiltered || !matchesTags(objectTags,filters),path:pagePath+' / '+o.name});
         }
       }
     }
@@ -2790,13 +2796,19 @@
           <option value="objects">Objects</option>
         </select>
       </label>
+      <label>Tag
+        <select value={activeSearchTag??''} onchange={event=>searchTag=event.currentTarget.value}>
+          <option value="">All tags</option>
+          {#each catalog as tag (tag.id)}<option value={tag.id}>{tag.name}</option>{/each}
+        </select>
+      </label>
       <div class="project-search-results">
         {#each searchResults as result}
           <div class="search-result-row" title={result.filtered ? result.path+'\nHidden by tag filters' : result.path}>
             <button class="reference-result" disabled={result.filtered}
               onclick={()=>openSearchResult(result.to)}><strong>{result.label}</strong><small>{result.detail}</small></button>
           </div>
-        {:else}{#if searchQuery.trim()}<small>No matches</small>{/if}{/each}
+        {:else}{#if searchQuery.trim() || activeSearchTag}<small>No matches</small>{/if}{/each}
       </div>
   </DockPanel>
   {/if}
