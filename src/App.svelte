@@ -347,8 +347,8 @@
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
   function resetViews(){folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
-  function projectViewKey(legacyPath=false){
-    const localPath=!legacyPath && /^[a-z]:[\\/]|^\\\\/i.test(path)
+  function projectViewKey(normalizePath=false){
+    const localPath=normalizePath && /^[a-z]:[\\/]|^\\\\/i.test(path)
       ? path.replace(/\\/g,'/').toLowerCase()
       : path;
     const identity=onlineProject
@@ -357,12 +357,12 @@
     return 'tenkivo-project-view:'+JSON.stringify(identity);
   }
   function saveProjectView(){
-    try{localStorage.setItem(projectViewKey(),JSON.stringify({page:current,filters,collapsed:[...collapsedBranches]}));}
+    try{localStorage.setItem(projectViewKey(true),JSON.stringify({page:current,filters,collapsed:[...collapsedBranches]}));}
     catch(error){recordError('Save project view',error);}
   }
   function restoreProjectView(){
     try{
-      const saved=JSON.parse(localStorage.getItem(projectViewKey())??localStorage.getItem(projectViewKey(true))??'null');
+      const saved=JSON.parse(localStorage.getItem(projectViewKey(true))??localStorage.getItem(projectViewKey())??'null');
       if(!androidViewer && Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
       if(!androidViewer && Array.isArray(saved?.collapsed)){
         collapsedBranches=new Set(project.pages.filter(page=>saved.collapsed.includes(page.id)).map(page=>page.id));
