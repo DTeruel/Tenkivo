@@ -1,9 +1,19 @@
 package studio.gamedesign.workspace
 
 import android.os.Bundle
+import android.webkit.WebView
+import android.view.View
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    // The canvas handles its own pan and pinch gestures.
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
