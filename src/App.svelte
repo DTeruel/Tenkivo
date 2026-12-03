@@ -353,24 +353,24 @@
     return 'tenkivo-project-view:'+JSON.stringify(identity);
   }
   function saveProjectView(){
-    try{localStorage.setItem(projectViewKey(),JSON.stringify({filters,collapsed:[...collapsedBranches]}));}
+    try{localStorage.setItem(projectViewKey(),JSON.stringify({page:current,filters,collapsed:[...collapsedBranches]}));}
     catch(error){recordError('Save project view',error);}
   }
   function restoreProjectView(){
-    if(androidViewer)return;
     try{
       const saved=JSON.parse(localStorage.getItem(projectViewKey())??'null');
-      if(Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
-      if(Array.isArray(saved?.collapsed)){
+      if(!androidViewer && Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
+      if(!androidViewer && Array.isArray(saved?.collapsed)){
         collapsedBranches=new Set(project.pages.filter(page=>saved.collapsed.includes(page.id)).map(page=>page.id));
       }
-    }catch(error){recordError('Restore project view',error);}
+      return project.pages.find(page=>page.id===saved?.page)??project.pages[0];
+    }catch(error){recordError('Restore project view',error);return project.pages[0];}
   }
   function rememberView(){if(cursor>=0)history[cursor]=view();}
   function travel(step:number){
     if(historyMenu)historyMenu.open=false;
     const dest=history[cursor+step];if(!dest)return;
-    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesTags(itemTags(o),filters))));
+    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;saveProjectView();tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesTags(itemTags(o),filters))));
     inline='';range=undefined;gesture=undefined;liveBox=undefined;drag=undefined;marquee=undefined;menu=undefined;
   }
   function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesTags(itemTags(o),next)).map(o=>o.id);saveProjectView();}
@@ -1679,7 +1679,7 @@
     tx=(width-w*zoom)/2-left*zoom; ty=(height-h*zoom)/2-top*zoom;
   }
   async function navigate(p: Page) { stopDrawing();wire=undefined;selectedConnection=''; typingField=null;frameOnly='';playing='';
-    rememberView();folderCanvas='';current=p.id; ids=[]; inline=''; range=undefined; drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;menu=undefined;await tick();fit();
+    rememberView();folderCanvas='';current=p.id;saveProjectView(); ids=[]; inline=''; range=undefined; drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;menu=undefined;await tick();fit();
     history=history.slice(0,cursor+1);history.push(view());cursor=history.length-1;trimHistory();
   }
   function scale(factor:number, x=width/2,y=height/2) {
@@ -2196,7 +2196,7 @@
     if(!progressive)download=undefined;
     project=data;path=location;onlineProject=remote;welcome=false;
     if(remote)rememberOnlineProject(remote);else rememberProject(location);
-    dirty=false;editorId='';editing=false;resetViews();restoreProjectView();await navigate(project.pages[0]);resetEdits(true);status='Project opened';
+    dirty=false;editorId='';editing=false;resetViews();await navigate(restoreProjectView());resetEdits(true);status='Project opened';
     openingEditPending=projectOpeningMode==='edit' && !openNextProjectInReadMode;
     openNextProjectInReadMode=false;
     applyProjectOpeningMode();
