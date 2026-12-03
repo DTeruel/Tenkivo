@@ -354,13 +354,14 @@
     return 'tenkivo-project-view:'+JSON.stringify(identity);
   }
   function saveProjectView(){
-    try{localStorage.setItem(projectViewKey(),JSON.stringify({page:current,filters,collapsed:[...collapsedBranches]}));}
+    try{localStorage.setItem(projectViewKey(),JSON.stringify({page:current,filters,searchTag:activeSearchTag,collapsed:[...collapsedBranches]}));}
     catch(error){recordError('Save project view',error);}
   }
   function restoreProjectView(){
     try{
       const saved=JSON.parse(localStorage.getItem(projectViewKey())??'null');
       if(!androidViewer && Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
+      searchTag=catalog.find(tag=>tag.id===saved?.searchTag)?.id??'';
       if(!androidViewer && Array.isArray(saved?.collapsed)){
         collapsedBranches=new Set(project.pages.filter(page=>saved.collapsed.includes(page.id)).map(page=>page.id));
       }
@@ -2849,7 +2850,7 @@
         </select>
       </label>
       <label>Tag
-        <select value={activeSearchTag??''} onchange={event=>searchTag=event.currentTarget.value}>
+        <select value={activeSearchTag??''} onchange={event=>{searchTag=event.currentTarget.value;saveProjectView();}}>
           <option value="">All tags</option>
           {#each catalog as tag (tag.id)}<option value={tag.id}>{tag.name}</option>{/each}
         </select>
