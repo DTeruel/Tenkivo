@@ -23,13 +23,13 @@
       {action:'Redo',keys:['Ctrl / Cmd + Shift + Z','Ctrl / Cmd + Y']},
       {action:'Delete selection or focused page',keys:['Delete']},
       {action:'Resize proportionally',keys:['Shift + corner drag']},
-      {action:'Snap a transform',keys:['Ctrl + drag']},
+      {action:'Snap to object edges, centers, or the grid',keys:['Ctrl + drag selection']},
+      {action:'Snap resize or rotation',keys:['Ctrl + drag handle']},
     ]},
     {title:'Text and links',shortcuts:[
       {action:'Bold, italic, or underline',keys:['Ctrl / Cmd + B / I / U']},
       {action:'Link selected text or object',keys:['Ctrl / Cmd + K']},
       {action:'Connect canvas objects',keys:['Alt + drag between ports']},
-      {action:'Snap to object edges and centers',keys:['Alt + drag selection']},
     ]},
     {title:'Drawing',shortcuts:[
       {action:'Finish drawing and exit drawing mode',keys:['Enter']},

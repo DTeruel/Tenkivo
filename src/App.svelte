@@ -1819,7 +1819,7 @@
   type Guide={axis:'x'|'y';position:number;start:number;end:number};
   let guides=$state<Guide[]>([]);
   let targets:Box[]=[], movingBox:Box|undefined, lastMove:PointerEvent|undefined;
-  function moveObjects(event:PointerEvent,magnetic:boolean){
+  function moveObjects(event:PointerEvent,snappingActive:boolean){
     if(!drag || !movingBox)return;
     const source=movingBox,anchor=drag.objects[0];
     const offset={x:(event.clientX-drag.x)/zoom,y:(event.clientY-drag.y)/zoom};
@@ -1827,7 +1827,7 @@
     for(const axis of ['x','y'] as const){
       const size=axis==='x'?'w':'h',cross=axis==='x'?'y':'x',crossSize=axis==='x'?'h':'w';
       let nearest=6/zoom, correction=0, guide:Guide|undefined;
-      if(magnetic)for(const target of targets){
+      if(snappingActive)for(const target of targets){
         for(const a of [0,.5,1])for(const b of [0,.5,1]){
           const position=target[axis]+target[size]*b;
           const delta=position-(source[axis]+offset[axis]+source[size]*a);
@@ -1837,7 +1837,7 @@
         }
       }
       if(guide){offset[axis]+=correction;lines.push(guide);}
-      else if(event.ctrlKey)offset[axis]=snap(anchor[axis]+offset[axis],snapping.move)-anchor[axis];
+      else if(snappingActive)offset[axis]=snap(anchor[axis]+offset[axis],snapping.move)-anchor[axis];
     }
     for(const line of lines){
       const cross=line.axis==='x'?'y':'x',size=line.axis==='x'?'h':'w';
@@ -1903,7 +1903,7 @@
     if(!drag) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(drag.pan){tx=drag.tx+dx;ty=drag.ty+dy;}
-    else if(dx || dy || lastMove){lastMove=e;moveObjects(e,e.altKey);}
+    else if(dx || dy || lastMove){lastMove=e;moveObjects(e,e.ctrlKey);}
   }
   function up(e:PointerEvent) {
     if(wire){finishConnection(e);return;}
@@ -2323,8 +2323,12 @@
       }
       return;
     }
+    if(e.key==='Control' && lastMove){
+      if(!e.repeat)moveObjects(lastMove,true);
+      return;
+    }
     if(e.key==='Alt' && !welcome && editing && !drawingMode && !document.querySelector('dialog[open]')){
-      e.preventDefault();if(!altHeld && lastMove)moveObjects(lastMove,true);altHeld=true;return;
+      e.preventDefault();altHeld=true;return;
     }
     if(e.key==='Escape' && (wire || selectedConnection)){
       e.preventDefault();wire=undefined;selectedConnection='';return;
@@ -2636,7 +2640,7 @@
       {/each}
     </fieldset>
 {/snippet}
-<svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt'){altHeld=false;if(lastMove)moveObjects(lastMove,false);}}} onblur={()=>{altHeld=false;guides=[];lastMove=undefined;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
+<svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt')altHeld=false;if(e.key==='Control' && lastMove)moveObjects(lastMove,e.ctrlKey);}} onblur={()=>{altHeld=false;guides=[];lastMove=undefined;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
 <div class="studio" data-theme={theme} class:launcher={welcome} class:android-viewer={androidViewer} class:downloading={!!download}>
   {#if showClosing || projectTransition}
     <div class="closing-overlay"><div class="project-progress"><span role="status">{showClosing?'Closing '+appName+'…':projectTransition}</span>{#if projectOpening}<span>{openingLabel} · {openingPercent}%</span><progress max="100" value={openingPercent} aria-label="Opening project"></progress>{:else}<progress aria-label={showClosing?'Closing '+appName:projectTransition}></progress>{/if}</div></div>
@@ -3211,7 +3215,7 @@
     }}/></label>
     <h3>Navigation</h3>
     <label>Navigation history limit<input type="number" min="1" max="100" value={historyLimit} onchange={e=>{setLimit(e.currentTarget.valueAsNumber);e.currentTarget.value=String(historyLimit);}}/></label>
-    <h3>Canvas Snapping</h3><p>Hold Ctrl while dragging. Set a step to zero to disable snapping for that transform.</p>
+    <h3>Canvas Snapping</h3><p>Hold Ctrl while dragging to snap. When moving objects, nearby edges and centers take priority over the grid. Set a step to zero to disable the corresponding increment.</p>
     <div class="snap-fields">
       {#each snapKeys as key}
         <label>{key==='rotate'?'Rotation (degrees)':key==='resize'?'Resize (canvas units)':'Move (canvas units)'}
