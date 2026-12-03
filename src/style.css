@@ -1,4 +1,6 @@
 *{box-sizing:border-box}
+.reader-viewport,.reader-viewport body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pan-y}
+.reader-viewport :where(dialog,.welcome,.viewer-pages){touch-action:pan-y}
 .page[data-drop=before]{border-top-color:var(--accent)}.page[data-drop=after]{border-bottom-color:var(--accent)}.page[data-drop=inside],.root-drop{outline:1px dashed var(--accent);outline-offset:-2px}
 .handles{position:absolute;z-index:3;pointer-events:none}.handle{pointer-events:auto;position:absolute;padding:0;border:calc(1.5 * var(--unit)) solid var(--accent);width:calc(11 * var(--unit));height:calc(11 * var(--unit));border-radius:2px;background:var(--panel);transform:translate(-50%,-50%)}
 .nw,.sw{left:0}.ne,.se{left:100%}.nw,.ne{top:0}.sw,.se{top:100%}.nw,.se{cursor:nwse-resize}.ne,.sw{cursor:nesw-resize}.handle.rotate{top:calc(-20 * var(--unit));left:50%;border-radius:50%;cursor:grab}.rotate::after{content:'';position:absolute;left:50%;top:100%;height:calc(15 * var(--unit));border-left:var(--unit) solid var(--accent)}
