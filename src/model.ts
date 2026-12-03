@@ -192,7 +192,7 @@ export function editBody(o: Item, value: string, selectionStart?: number) {
   });
   o.body = value;
 }
-export interface Page { folder?:boolean; description?:string; threads?:CommentThread[]; connections?:Connection[]; id: string; name: string; items: Item[]; parentId?:string; departments?:Department[] }
+export interface Page { folder?:boolean; description?:string; coverImage?:string; threads?:CommentThread[]; connections?:Connection[]; id: string; name: string; items: Item[]; parentId?:string; departments?:Department[] }
 export function treeRows(pages:Page[]) {
   const children=new Map<string|undefined,Page[]>();
   for(const p of pages){

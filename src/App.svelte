@@ -161,6 +161,7 @@
   }
   let project = $state(initial), current = $state(initial.pages[0].id);
   let board = $derived(project.pages.find(p=>p.id===current)!);
+  const pageImages=$derived(new Map(project.pages.map(page=>[page.id,page.coverImage])));
   let ids=$state<string[]>([]);
   let canvasClipboard=$state.raw<CanvasClipboard>();
   let pageClipboard=$state.raw<{page:Page; selection:CanvasClipboard}>();
@@ -225,7 +226,7 @@
     if(!editing || busy || !pageClipboard)return;
     const {page:original,selection}=pageClipboard;
     const source=clipboardSource;
-    const newPage:Page={id:crypto.randomUUID(),name:original.name,folder:original.folder,items:[],
+    const newPage:Page={id:crypto.randomUUID(),name:original.name,folder:original.folder,coverImage:original.coverImage,items:[],
       departments:source.generation===projectGeneration?original.departments:clipboardTags(original.departments??[],source)};
     const pasted=preparePaste(selection,newPage,false,0,0,true);
     newPage.items=pasted.items;newPage.connections=pasted.connections;
@@ -1282,7 +1283,7 @@
     suppressPageClick=true;draggingPage='';treeDrop='';
     const src=project.pages.find(p=>p.id===from.id);
     if(to || hit?.closest('.root-drop'))reposition(src,to,to?where:'root');
-    else if(src && hit?.closest('.viewport')){const {x,y}=worldPoint(e);add('Page link',{name:src.name,target:src.id,x,y,w:210,h:84});}
+    else if(src && hit?.closest('.viewport'))addPageLink(src,worldPoint(e));
   }
   let gesture: {box:Box; handle:string; px:number; py:number; startAngle:number; children:{o:Item;box:Box}[]} | undefined;
   function worldPoint(e:MouseEvent){
@@ -1607,7 +1608,7 @@
     commit();
     const versions=checkpointPages(p);
     const saved=structuredClone($state.snapshot(source.page));
-    p.name=saved.name;p.items=saved.items;p.departments=saved.departments;p.connections=saved.connections;
+    p.name=saved.name;p.items=saved.items;p.departments=saved.departments;p.connections=saved.connections;p.coverImage=saved.coverImage;
     versions.push(versionFor(p,new Date().toISOString(),editor,source.id));
     project.pageHistory=versions;
     change();
@@ -2021,6 +2022,49 @@
   function importImages(files:File[],x?:number,y?:number) {
     return importEmbeddedImages(files.map(file=>({name:file.name,read:()=>readImageFile(file)})),x,y);
   }
+  let pageImageInput:HTMLInputElement;
+  let pageImageTarget:Page|undefined;
+  function choosePageImage(page:Page){
+    if(!editing)return;
+    pageImageTarget=page;
+    menu=undefined;
+    pageImageInput.click();
+  }
+  function removePageImage(page:Page){
+    if(!editing || !page.coverImage)return;
+    menu=undefined;
+    commit();typingField=null;
+    delete page.coverImage;
+    change();
+  }
+  async function setPageImage(page:Page,file:File){
+    const owner=project, previous=page.coverImage;
+    const stillEditable=()=>editing && project===owner && owner.pages.includes(page) && page.coverImage===previous;
+    try{
+      const image=new Image();
+      image.src=await readImageFile(file);
+      await image.decode();
+      if(!stillEditable())return;
+      const preview=document.createElement('canvas');
+      const scale=Math.min(1,480/image.naturalWidth,270/image.naturalHeight);
+      preview.width=Math.max(1,Math.round(image.naturalWidth*scale));
+      preview.height=Math.max(1,Math.round(image.naturalHeight*scale));
+      const context=preview.getContext('2d');
+      if(!context)throw Error('Could not create an image preview.');
+      context.fillStyle='#202020';
+      context.fillRect(0,0,preview.width,preview.height);
+      context.drawImage(image,0,0,preview.width,preview.height);
+      commit();typingField=null;
+      page.coverImage=preview.toDataURL('image/jpeg',.84);
+      change();
+    }catch(error){
+      recordError('Set page image',error);
+      if(stillEditable())status='Could not set the page image. '+String(error);
+    }
+  }
+  function addPageLink(page:Page,position?:{x:number;y:number}){
+    add('Page link',{...position,name:page.name,target:page.id,w:210,h:page.coverImage?150:84});
+  }
   async function replaceImage(o:Item,file:File){
     if(busy)return;
     const owner=project,page=board,previous=o.source,attachment=o.attachment;
@@ -2046,7 +2090,7 @@
     e.preventDefault();if(!editing){status=readHint;return;}if(!e.dataTransfer)return;
     const r=viewport.getBoundingClientRect(),x=(e.clientX-r.left-tx)/zoom,y=(e.clientY-r.top-ty)/zoom;
     const p=project.pages.find(v=>v.id===e.dataTransfer!.getData('studio/page'));
-    if(p)add('Page link',{name:p.name,target:p.id,x,y,w:210,h:84});
+    if(p)addPageLink(p,{x,y});
     else if(insertUrl(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'),x,y))return;
     else void importImages([...e.dataTransfer.files],x,y);
   }
@@ -2906,6 +2950,7 @@
       <div class="world" style:transform={'translate('+tx+'px,'+ty+'px) scale('+zoom+')'}>
         {#each visible as o (o.id)}
           {@const destination=objectLink(o)}
+          {@const linkImage=o.kind==='Page link' && destination?pageImages.get(destination.pageId):undefined}
           {@const preview=backgroundPreview?.item===o?backgroundPreview.color:undefined}
           {@const headerColor=o.kind==='Frame'?(preview??frameColorFor(o)):(preview??o.backgroundColor)}
           {@const media=o.attachment && mediaKind(o.attachment)}
@@ -2926,6 +2971,7 @@
               onblur={()=>finishTitle(o,true)} onkeydown={e=>{if(e.key==='Enter' || e.key==='Escape'){e.preventDefault();e.stopPropagation();finishTitle(o,e.key==='Enter');}}}/>
               {:else}{#if o.kind==='Frame'}▣　{:else if o.kind==='Page link'}↗　{/if}{o.name}{/if}</span>{#if editing && active?.id===o.id && frameOnly===o.id}<small>Frame only</small>{/if}{@render tagDots(itemTags(o))}</div>
             {:else}{@render tagDots(itemTags(o),true)}{/if}
+            {#if linkImage}<img class="page-link-image" src={linkImage} alt="" draggable="false"/>{/if}
             {#if o.kind==='Attachment' && o.attachment && media}
               <MediaPlayer kind={media} project={path} attachment={o.attachment} name={o.name} repo={onlineProject?.repo}/>
             {:else if o.kind==='Attachment'}<small>{o.attachment?.folder?'Folder':'File'} · {o.attachment?.local?'Project copy':'Linked original'}</small>{/if}
@@ -3077,6 +3123,14 @@
     {:else}
       <h2>{board.folder?'Folder details':'Page details'}</h2>
       <label>{board.folder?'Folder name':'Page name'}<input disabled={!editing} bind:value={board.name} oninput={change}/></label>
+      <section class="inspector-section page-image-settings">
+        <h3>Page image</h3>
+        {#if board.coverImage}<img src={board.coverImage} alt=""/>{/if}
+        <div class="attachment-actions">
+          <button disabled={!editing} onclick={()=>choosePageImage(board)}>{board.coverImage?'Change image…':'Set image…'}</button>
+          {#if board.coverImage}<button disabled={!editing} onclick={()=>removePageImage(board)}>Remove image</button>{/if}
+        </div>
+      </section>
       {#if board.folder}
         <label>Description<textarea disabled={!editing} bind:value={board.description} oninput={change} placeholder="Describe this folder…" rows="4"></textarea></label>
       {:else}
@@ -3094,6 +3148,8 @@
         {#if target.id!==current}<button onclick={()=>{void navigate(target);menu=undefined;}}>Open page</button>{/if}
         <button disabled={!editing} onclick={()=>convertPage(target)}>{target.folder?'Convert to page':'Convert to folder'}</button>
         <button disabled={!editing} onclick={()=>{newPage(target);menu=undefined;}}>Add child page…</button>
+        <button disabled={!editing} onclick={()=>choosePageImage(target)}>{target.coverImage?'Change image…':'Set image…'}</button>
+        {#if target.coverImage}<button disabled={!editing} onclick={()=>removePageImage(target)}>Remove image</button>{/if}
         <ContextFlyout label="Tags"><div class="object-departments"><fieldset disabled={!editing}>
         {#if target.parentId}<label><input type="checkbox" checked={target.departments===undefined} onchange={e=>{target.departments=e.currentTarget.checked?undefined:[...pageTags.get(target.id)??[]];change();}}/> Inherit from parent</label>{/if}
         {#each catalog as d}<label><input type="checkbox" checked={pageTags.get(target.id)?.includes(d.id)??false} onchange={e=>togglePageTag(target,d.id,e.currentTarget.checked)}/><i class="department-dot" style:background={d.color}></i>{d.name}</label>{/each}
@@ -3483,7 +3539,7 @@
       </section>
     </div>
   {:else if dialogType==='Add page link'}
-    <form onsubmit={e=>{e.preventDefault();const p=project.pages.find(v=>v.id===linkPage);if(p)add('Page link',{...insertAt,target:p.id,name:p.name,w:210,h:84});dialog.close();}}>
+    <form onsubmit={e=>{e.preventDefault();const p=project.pages.find(v=>v.id===linkPage);if(p)addPageLink(p,insertAt);dialog.close();}}>
       <label>Page<select bind:value={linkPage}>{#each project.pages as p}<option value={p.id}>{p.name}</option>{/each}</select></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button>Add link</button></div></form>
   {:else if dialogType==='Add web link'}
     <form onsubmit={e=>{e.preventDefault();if(insertUrl(linkUrl,insertAt?.x,insertAt?.y))dialog.close();}}><label>URL<input type="url" required bind:value={linkUrl}/></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!webAddress(linkUrl)}>Add link</button></div></form>
@@ -3496,6 +3552,11 @@
     <KeyboardShortcuts/>
   {:else}<form onsubmit={e=>{e.preventDefault();void named();}}><label>Name<input required bind:value={name}/></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!name.trim()}>Create</button></div></form>{/if}</dialog>
   <input hidden bind:this={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={e=>{void importImages([...(e.currentTarget.files??[])],insertAt?.x,insertAt?.y);e.currentTarget.value='';}}/>
+  <input hidden bind:this={pageImageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onchange={event=>{
+    const file=event.currentTarget.files?.[0], page=pageImageTarget;
+    event.currentTarget.value='';pageImageTarget=undefined;
+    if(file && page)void setPageImage(page,file);
+  }}/>
   <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await openProjectWithProgress(()=>f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
 </div>
 <ExportDialog bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} notify={exportNotice}/>

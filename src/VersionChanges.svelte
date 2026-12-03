@@ -16,6 +16,7 @@
     const fields = [
       ['Name',before.name,page.name],
       ['Description',before.description??'',page.description??''],
+      ['Page image',before.coverImage,page.coverImage],
       ['Parent',before.parentId,page.parentId],
       ['Page type',!!before.folder,!!page.folder],
       ['Tags',before.departments??[],page.departments??[]],
