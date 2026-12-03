@@ -1815,6 +1815,38 @@
     if(object.attachment || object.url)void openResource(object);
     else{const link=objectLink(object);if(link)void follow(link);}
   }
+  type Guide={axis:'x'|'y';position:number;start:number;end:number};
+  let guides=$state<Guide[]>([]);
+  let targets:Box[]=[], movingBox:Box|undefined, lastMove:PointerEvent|undefined;
+  function moveObjects(event:PointerEvent,magnetic:boolean){
+    if(!drag || !movingBox)return;
+    const source=movingBox,anchor=drag.objects[0];
+    const offset={x:(event.clientX-drag.x)/zoom,y:(event.clientY-drag.y)/zoom};
+    const lines:Guide[]=[];
+    for(const axis of ['x','y'] as const){
+      const size=axis==='x'?'w':'h',cross=axis==='x'?'y':'x',crossSize=axis==='x'?'h':'w';
+      let nearest=6/zoom, correction=0, guide:Guide|undefined;
+      if(magnetic)for(const target of targets){
+        for(const a of [0,.5,1])for(const b of [0,.5,1]){
+          const position=target[axis]+target[size]*b;
+          const delta=position-(source[axis]+offset[axis]+source[size]*a);
+          if(Math.abs(delta)>=nearest)continue;
+          nearest=Math.abs(delta);correction=delta;
+          guide={axis,position,start:target[cross],end:target[cross]+target[crossSize]};
+        }
+      }
+      if(guide){offset[axis]+=correction;lines.push(guide);}
+      else if(event.ctrlKey)offset[axis]=snap(anchor[axis]+offset[axis],snapping.move)-anchor[axis];
+    }
+    for(const line of lines){
+      const cross=line.axis==='x'?'y':'x',size=line.axis==='x'?'h':'w';
+      line.start=Math.min(line.start,source[cross]+offset[cross]);
+      line.end=Math.max(line.end,source[cross]+offset[cross]+source[size]);
+    }
+    guides=lines;
+    for(const v of drag.objects){v.o.x=v.x+offset.x;v.o.y=v.y+offset.y;}
+    change();
+  }
   function down(e:PointerEvent) {
     if(e.button>1 || (e.button===0 && (e.target as HTMLElement).closest('input,textarea,[contenteditable],button,audio,video,.drawing-toolbar')))return;
     if(e.button===0 && cropping){cropEdit=undefined;return;}
@@ -1838,6 +1870,12 @@
       if(!editing)return;
     }
     e.preventDefault();drag={x:e.clientX,y:e.clientY,tx,ty,objects:pan?[]:(active && active.id===frameOnly?[active]:affected).map(o=>({o,x:o.x,y:o.y})),pan};
+    lastMove=undefined;guides=[];movingBox=undefined;
+    if(drag.objects.length){
+      const moving=new Set(drag.objects.map(v=>v.o.id));
+      movingBox=enclosure(selectedRoots.map(bounds));
+      targets=visible.filter(object=>!moving.has(object.id)).map(bounds);
+    }
     (hit?(e.target as Element):viewport).setPointerCapture(e.pointerId);
   }
   function move(e:PointerEvent) {
@@ -1864,9 +1902,7 @@
     if(!drag) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(drag.pan){tx=drag.tx+dx;ty=drag.ty+dy;}
-    else if(dx || dy){const anchor=drag.objects[0];if(!anchor)return;const step=e.ctrlKey?snapping.move:0;
-      const sx=snap(anchor.x+dx/zoom,step)-anchor.x,sy=snap(anchor.y+dy/zoom,step)-anchor.y;
-      for(const v of drag.objects){v.o.x=v.x+sx;v.o.y=v.y+sy;}change();}
+    else if(dx || dy || lastMove){lastMove=e;moveObjects(e,e.altKey);}
   }
   function up(e:PointerEvent) {
     if(wire){finishConnection(e);return;}
@@ -1878,7 +1914,7 @@
           o.parent=board.items.find(f=>f.kind==='Frame' && contains(f,o))?.id;
       }
     }
-    drag=undefined;commit();
+    guides=[];lastMove=undefined;drag=undefined;commit();
   }
   let titleId=$state(''), titleDraft=$state('');
   let cropEdit=$state<{item:Item;area:ImageCrop}>();
@@ -2287,7 +2323,7 @@
       return;
     }
     if(e.key==='Alt' && !welcome && editing && !drawingMode && !document.querySelector('dialog[open]')){
-      e.preventDefault();altHeld=true;return;
+      e.preventDefault();if(!altHeld && lastMove)moveObjects(lastMove,true);altHeld=true;return;
     }
     if(e.key==='Escape' && (wire || selectedConnection)){
       e.preventDefault();wire=undefined;selectedConnection='';return;
@@ -2602,7 +2638,7 @@
     </fieldset>
   </details>
 {/snippet}
-<svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt')altHeld=false;}} onblur={()=>{altHeld=false;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
+<svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt'){altHeld=false;if(lastMove)moveObjects(lastMove,false);}}} onblur={()=>{altHeld=false;guides=[];lastMove=undefined;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
 <div class="studio" data-theme={theme} class:launcher={welcome} class:android-viewer={androidViewer} class:downloading={!!download}>
   {#if showClosing || projectTransition}
     <div class="closing-overlay"><div class="project-progress"><span role="status">{showClosing?'Closing '+appName+'…':projectTransition}</span>{#if projectOpening}<span>{openingLabel} · {openingPercent}%</span><progress max="100" value={openingPercent} aria-label="Opening project"></progress>{:else}<progress aria-label={showClosing?'Closing '+appName:projectTransition}></progress>{/if}</div></div>
@@ -2832,7 +2868,7 @@
       </div>
     {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="viewport" class:drawing-mode={drawingMode} bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height} oncontextmenu={e=>{if(!androidViewer)canvasMenu(e);}} onwheel={wheel} onpointerdown={androidViewer?viewerDown:down} onpointermove={androidViewer?viewerMove:move} onpointerup={androidViewer?viewerEnd:up} onlostpointercapture={e=>{if(androidViewer)viewerEnd(e);}} onpointercancel={e=>{if(androidViewer){viewerEnd(e);return;}wire=undefined;stroke=undefined;drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;commit();}} ondragover={e=>e.preventDefault()} ondrop={drop}>
+    <div class="viewport" class:drawing-mode={drawingMode} bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height} oncontextmenu={e=>{if(!androidViewer)canvasMenu(e);}} onwheel={wheel} onpointerdown={androidViewer?viewerDown:down} onpointermove={androidViewer?viewerMove:move} onpointerup={androidViewer?viewerEnd:up} onlostpointercapture={e=>{if(androidViewer)viewerEnd(e);}} onpointercancel={e=>{if(androidViewer){viewerEnd(e);return;}guides=[];lastMove=undefined;wire=undefined;stroke=undefined;drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;commit();}} ondragover={e=>e.preventDefault()} ondrop={drop}>
       {#if cropping}
         <div class="drawing-toolbar" role="group" aria-label="Image crop">
           <span>Crop image</span>
@@ -2909,6 +2945,10 @@
           {/each}
           {#if previewArrow}<path d={previewArrow} class="connection-line chosen" marker-end="url(#canvas-arrow)"/>{/if}
         </svg>
+        {#each guides as guide}
+          {@const vertical=guide.axis==='x'}
+          <div class="snap-guide" aria-hidden="true" style:left={(vertical?guide.position:guide.start)+'px'} style:top={(vertical?guide.start:guide.position)+'px'} style:width={(vertical?1/zoom:guide.end-guide.start)+'px'} style:height={(vertical?guide.end-guide.start:1/zoom)+'px'}></div>
+        {/each}
         {#if editing && !drawingMode && !cropping && (altHeld || wire)}
           {#each visible as o (o.id)}
             {#each portSides as side}

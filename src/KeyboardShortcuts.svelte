@@ -29,6 +29,7 @@
       {action:'Bold, italic, or underline',keys:['Ctrl / Cmd + B / I / U']},
       {action:'Link selected text or object',keys:['Ctrl / Cmd + K']},
       {action:'Connect canvas objects',keys:['Alt + drag between ports']},
+      {action:'Snap to object edges and centers',keys:['Alt + drag selection']},
     ]},
     {title:'Drawing',shortcuts:[
       {action:'Finish drawing and exit drawing mode',keys:['Enter']},
