@@ -347,21 +347,23 @@
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
   function resetViews(){folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
-  function projectViewKey(){
+  function projectViewKey(legacyPath=false){
+    const localPath=!legacyPath && /^[a-z]:[\\/]|^\\\\/i.test(path)
+      ? path.replace(/\\/g,'/').toLowerCase()
+      : path;
     const identity=onlineProject
       ? ['online',onlineProject.repo.toLowerCase(),onlineProject.branch]
-      : path ? ['local',path] : ['document',project.pages[0]?.id];
+      : path ? ['local',localPath] : ['document',project.pages[0]?.id];
     return 'tenkivo-project-view:'+JSON.stringify(identity);
   }
   function saveProjectView(){
-    try{localStorage.setItem(projectViewKey(),JSON.stringify({page:current,filters,searchTag:activeSearchTag,collapsed:[...collapsedBranches]}));}
+    try{localStorage.setItem(projectViewKey(),JSON.stringify({page:current,filters,collapsed:[...collapsedBranches]}));}
     catch(error){recordError('Save project view',error);}
   }
   function restoreProjectView(){
     try{
-      const saved=JSON.parse(localStorage.getItem(projectViewKey())??'null');
+      const saved=JSON.parse(localStorage.getItem(projectViewKey())??localStorage.getItem(projectViewKey(true))??'null');
       if(!androidViewer && Array.isArray(saved?.filters))filters=departments.filter(tag=>saved.filters.includes(tag));
-      searchTag=catalog.find(tag=>tag.id===saved?.searchTag)?.id??'';
       if(!androidViewer && Array.isArray(saved?.collapsed)){
         collapsedBranches=new Set(project.pages.filter(page=>saved.collapsed.includes(page.id)).map(page=>page.id));
       }
@@ -2850,7 +2852,7 @@
         </select>
       </label>
       <label>Tag
-        <select value={activeSearchTag??''} onchange={event=>{searchTag=event.currentTarget.value;saveProjectView();}}>
+        <select value={activeSearchTag??''} onchange={event=>searchTag=event.currentTarget.value}>
           <option value="">All tags</option>
           {#each catalog as tag (tag.id)}<option value={tag.id}>{tag.name}</option>{/each}
         </select>
