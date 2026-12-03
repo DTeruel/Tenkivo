@@ -504,6 +504,31 @@
     }
     change();menu=undefined;
   }
+  function distributeGrid(){
+    if(!editing || selectedRoots.length<2)return;
+    const entries=selectedRoots.map(object=>({object,box:bounds(object)}))
+      .sort((a,b)=>a.box.y-b.box.y || a.box.x-b.box.x);
+    const columns=Math.ceil(Math.sqrt(entries.length));
+    const widths=Array<number>(columns).fill(0);
+    const rows=[];
+    for(let i=0;i<entries.length;i+=columns){
+      const row=entries.slice(i,i+columns).sort((a,b)=>a.box.x-b.box.x);
+      row.forEach(({box},column)=>{widths[column]=Math.max(widths[column],box.w);});
+      rows.push(row);
+    }
+    const origin=enclosure(selectedRoots),gap=24;
+    let y=origin.y;
+    for(const row of rows){
+      let x=origin.x;
+      row.forEach(({object,box},column)=>{
+        shiftSelectionRoot(object,'x',x-box.x);
+        shiftSelectionRoot(object,'y',y-box.y);
+        x+=widths[column]+gap;
+      });
+      y+=Math.max(...row.map(({box})=>box.h))+gap;
+    }
+    change();menu=undefined;
+  }
   let editing = $state(false), inline = $state(''), dirty = $state(false), busy = $state(false);
   let theme = $state(localStorage.getItem('studio-theme') || 'System'), path = $state(''), status = $state('');
   type GitHubAccount={id:number;login:string};
@@ -3055,6 +3080,8 @@
         {#if picked.length===1}<button disabled={!editing} onclick={()=>{menu=undefined;chooseLink();}}>Link object…</button>{/if}
         {#if picked.length>1}
           <details class="object-departments">
+          <summary>Arrange</summary>
+          <details class="object-departments">
           <summary>Alignment</summary>
           {#each ['Horizontal','Vertical'] as axis}
             <div class="align-group" role="group" aria-label={axis+' alignment'}><small>{axis} alignment</small><div>
@@ -3075,7 +3102,9 @@
             <div class="align-group">
               <button disabled={!editing || selectedRoots.length<3} onclick={()=>distribute('x')}>Horizontal</button>
               <button disabled={!editing || selectedRoots.length<3} onclick={()=>distribute('y')}>Vertical</button>
+              <button disabled={!editing || selectedRoots.length<2} onclick={distributeGrid}>Grid</button>
             </div>
+          </details>
           </details>
         {/if}
         <button disabled={!editing} onclick={()=>removeObjects()}>Delete selection</button>
