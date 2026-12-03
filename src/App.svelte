@@ -46,6 +46,7 @@
     if(!editing || !active || range?.id!==active.id || range.start===range.end)return;
     toggleStyle(active,range.start,range.end,style);change();
   }
+  import ContextFlyout from './ContextFlyout.svelte';
   import { bounds, contains, resize, mapChild, enclosure, snap } from './geometry';
   import type {CommentThread} from './model';
   import type { Box } from './geometry';
@@ -2623,9 +2624,7 @@
   <label class="check image-title"><input type="checkbox" disabled={!editing} checked={image.showTitle!==false}
     onchange={e=>{image.showTitle=e.currentTarget.checked;change();}}/> Show title</label>
 {/snippet}
-{#snippet departmentPicker()}
-  <details class="object-departments">
-    <summary>Tags</summary>
+{#snippet objectTagFields()}
     <fieldset disabled={!editing}>
       <label><input type="checkbox" checked={picked.length>0 && picked.every(o=>o.inheritDepartment)}
         indeterminate={picked.some(o=>o.inheritDepartment) && picked.some(o=>!o.inheritDepartment)}
@@ -2636,7 +2635,6 @@
           onchange={e=>toggleObjectTag(d.id,e.currentTarget.checked)}/><i class="department-dot" style:background={d.color}></i>{d.name}</label>
       {/each}
     </fieldset>
-  </details>
 {/snippet}
 <svelte:window oncopy={e=>copyObjects(false,e)} oncut={e=>copyObjects(true,e)} onpaste={paste} onpointermove={e=>pagePointerMove(e)} onpointerup={e=>pagePointerMove(e,true)} onpointercancel={()=>{pagePointer=undefined;draggingPage='';treeDrop='';}} onkeydown={keys} onkeyup={e=>{if(e.key==='Alt'){altHeld=false;if(lastMove)moveObjects(lastMove,false);}}} onblur={()=>{altHeld=false;guides=[];lastMove=undefined;wire=undefined;cancelCanvasDock();}} oncontextmenu={e=>e.preventDefault()} onpointerdown={e=>{if(!(e.target as HTMLElement).closest('.app-menu'))menu=undefined;if(historyMenu && !historyMenu.contains(e.target as Node))historyMenu.open=false;if(fileMenu && !fileMenu.contains(e.target as Node))fileMenu.open=false;if(githubMenu && !githubMenu.contains(e.target as Node))githubMenu.open=false;}}/>
 <div class="studio" data-theme={theme} class:launcher={welcome} class:android-viewer={androidViewer} class:downloading={!!download}>
@@ -3039,7 +3037,7 @@
       <label>Title<input bind:value={active.name} oninput={change}/></label>
       {#if active.kind==='Image'}{@render imageTitle(active)}{/if}
       {@render backgroundPicker(active,'inspector-background')}
-      {@render departmentPicker()}
+      <details class="object-departments"><summary>Tags</summary>{@render objectTagFields()}</details>
       {#if active.kind==='Note'}<label>Text<textarea value={active.body}
         onbeforeinput={e=>beforeStart=e.currentTarget.selectionStart}
         onselect={e=>active && remember(active,e.currentTarget)} oninput={e=>active && updateText(active,e.currentTarget)}></textarea></label>
@@ -3080,10 +3078,10 @@
         {#if target.id!==current}<button onclick={()=>{void navigate(target);menu=undefined;}}>Open page</button>{/if}
         <button disabled={!editing} onclick={()=>convertPage(target)}>{target.folder?'Convert to page':'Convert to folder'}</button>
         <button disabled={!editing} onclick={()=>{newPage(target);menu=undefined;}}>Add child page…</button>
-        <details class="object-departments"><summary>Tags</summary><fieldset disabled={!editing}>
+        <ContextFlyout label="Tags"><div class="object-departments"><fieldset disabled={!editing}>
         {#if target.parentId}<label><input type="checkbox" checked={target.departments===undefined} onchange={e=>{target.departments=e.currentTarget.checked?undefined:[...pageTags.get(target.id)??[]];change();}}/> Inherit from parent</label>{/if}
         {#each catalog as d}<label><input type="checkbox" checked={pageTags.get(target.id)?.includes(d.id)??false} onchange={e=>togglePageTag(target,d.id,e.currentTarget.checked)}/><i class="department-dot" style:background={d.color}></i>{d.name}</label>{/each}
-        </fieldset></details>
+        </fieldset></div></ContextFlyout>
         <button onclick={()=>copyPage(target)}>Copy page</button>
         <button disabled={!editing || !pageClipboard} onclick={()=>void pastePage()}>Paste page</button>
         <button onclick={()=>showComments(target)}>Conversations…</button>
@@ -3093,14 +3091,13 @@
         <button disabled={!editing} onclick={()=>requestDelete(target)}>Delete page…</button>
       {:else if menu.canvas}
         {#key menu}
-          <details class="canvas-new-menu">
-            <summary>New</summary>
+          <ContextFlyout label="New">
             <div>
               {#each ['Note','Image','Frame','Drawing','Table','Page link','Web link',...(isTauri()?(onlineProject?['File']:['File','Folder']):[])] as kind}
                 <button disabled={!editing} onclick={()=>insert(kind)}>{kind}</button>
               {/each}
             </div>
-          </details>
+          </ContextFlyout>
         {/key}
         <hr/>
         <button disabled={!editing} onclick={()=>void pasteFromMenu(menu?.point)}>Paste</button>
@@ -3113,16 +3110,14 @@
         <button disabled={!editing} onclick={()=>void pasteFromMenu()}>Paste</button>
         <hr/>
         <button onclick={()=>{fit();menu=undefined;}}>Focus selection</button>
-        {@render departmentPicker()}
+        <ContextFlyout label="Tags"><div class="object-departments">{@render objectTagFields()}</div></ContextFlyout>
         {#if menu.item}{@render backgroundPicker(menu.item,'context-background')}{/if}
         {#if active?.kind==='Image'}{@render imageTitle(active)}{/if}
         {#if active?.attachment || active?.url}<button onclick={()=>{menu=undefined;void openResource(active!);}}>Open</button>{/if}
         {#if picked.length===1}<button disabled={!editing} onclick={()=>{menu=undefined;chooseLink();}}>Link object…</button>{/if}
         {#if picked.length>1}
-          <details class="object-departments">
-          <summary>Arrange</summary>
-          <details class="object-departments">
-          <summary>Alignment</summary>
+          <ContextFlyout label="Arrange">
+          <ContextFlyout label="Alignment">
           {#each ['Horizontal','Vertical'] as axis}
             <div class="align-group" role="group" aria-label={axis+' alignment'}><small>{axis} alignment</small><div>
               {#each [0,.5,1] as factor,i}
@@ -3136,16 +3131,15 @@
               {/each}
             </div></div>
           {/each}
-          </details>
-          <details class="object-departments">
-            <summary>Distribution</summary>
+          </ContextFlyout>
+          <ContextFlyout label="Distribution">
             <div class="align-group">
               <button disabled={!editing || selectedRoots.length<3} onclick={()=>distribute('x')}>Horizontal</button>
               <button disabled={!editing || selectedRoots.length<3} onclick={()=>distribute('y')}>Vertical</button>
               <button disabled={!editing || selectedRoots.length<2} onclick={distributeGrid}>Grid</button>
             </div>
-          </details>
-          </details>
+          </ContextFlyout>
+          </ContextFlyout>
         {/if}
         <button disabled={!editing} onclick={()=>removeObjects()}>Delete selection</button>
       {/if}
