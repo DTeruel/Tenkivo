@@ -2037,12 +2037,20 @@
     delete page.coverImage;
     change();
   }
-  async function setPageImage(page:Page,file:File){
+  let coverSource:Item|undefined;
+  function chooseCoverPage(object:Item){
+    coverSource=object;linkPage=current;menu=undefined;
+    ask('Set as page image');
+  }
+  async function setPageImage(page:Page,input:File|Item){
     const owner=project, previous=page.coverImage;
     const stillEditable=()=>editing && project===owner && owner.pages.includes(page) && page.coverImage===previous;
     try{
       const image=new Image();
-      image.src=await readImageFile(file);
+      if(input instanceof File)image.src=await readImageFile(input);
+      else if(input.attachment)image.src=await invoke<string>('attachment_image',{project:path,attachment:{...input.attachment}});
+      else if(input.source)image.src=input.source;
+      else throw Error('Image unavailable.');
       await image.decode();
       if(!stillEditable())return;
       const preview=document.createElement('canvas');
@@ -3185,6 +3193,10 @@
         <ContextFlyout label="Tags"><div class="object-departments">{@render objectTagFields()}</div></ContextFlyout>
         {#if menu.item}{@render backgroundPicker(menu.item,'context-background')}{/if}
         {#if active?.kind==='Image'}{@render imageTitle(active)}{/if}
+        {#if menu.item?.kind==='Image'}
+          {@const image=menu.item}
+          <button disabled={!editing} onclick={()=>chooseCoverPage(image)}>Set as page image…</button>
+        {/if}
         {#if active?.attachment || active?.url}<button onclick={()=>{menu=undefined;void openResource(active!);}}>Open</button>{/if}
         {#if picked.length===1}<button disabled={!editing} onclick={()=>{menu=undefined;chooseLink();}}>Link object…</button>{/if}
         {#if picked.length>1}
@@ -3538,6 +3550,16 @@
         {/if}
       </section>
     </div>
+  {:else if dialogType==='Set as page image'}
+    <form onsubmit={e=>{
+      e.preventDefault();
+      const page=project.pages.find(p=>p.id===linkPage);
+      if(page && coverSource && editing)void setPageImage(page,coverSource);
+      coverSource=undefined;dialog.close();
+    }}>
+      <label>Page<select bind:value={linkPage}>{#each treeRows(project.pages) as row}<option value={row.p.id}>{row.p.name}</option>{/each}</select></label>
+      <div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!editing}>Set image</button></div>
+    </form>
   {:else if dialogType==='Add page link'}
     <form onsubmit={e=>{e.preventDefault();const p=project.pages.find(v=>v.id===linkPage);if(p)addPageLink(p,insertAt);dialog.close();}}>
       <label>Page<select bind:value={linkPage}>{#each project.pages as p}<option value={p.id}>{p.name}</option>{/each}</select></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button>Add link</button></div></form>
