@@ -1,6 +1,6 @@
 {
   "productName": "Tenkivo",
-  "version": "0.14.25",
+  "version": "0.14.26",
   "identifier": "studio.gamedesign.workspace",
   "build": {
     "beforeDevCommand": "pnpm dev",
