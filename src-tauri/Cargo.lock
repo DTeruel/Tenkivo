@@ -4375,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "tenkivo"
-version = "0.14.24"
+version = "0.14.25"
 dependencies = [
  "base64 0.22.1",
  "dom_query 0.29.0",
