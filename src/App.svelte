@@ -378,7 +378,19 @@
     inline='';range=undefined;gesture=undefined;liveBox=undefined;drag=undefined;marquee=undefined;menu=undefined;
   }
   function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesTags(itemTags(o),next)).map(o=>o.id);saveProjectView();}
-  function context(e:MouseEvent,p?:Page,o?:Item){e.preventDefault();e.stopPropagation();selectedConnection='';if(o && !ids.includes(o.id))ids=[o.id];menu={x:Math.min(e.clientX,innerWidth-190),y:Math.min(e.clientY,innerHeight-260),item:o,page:p};}
+  function context(e:MouseEvent,p?:Page,o?:Item){e.preventDefault();e.stopPropagation();selectedConnection='';if(o && !ids.includes(o.id))ids=[o.id];menu={x:e.clientX,y:e.clientY,item:o,page:p};}
+  function placeContextMenu(element:HTMLElement,anchor:{x:number;y:number}){
+    const position=()=>{
+      const {width,height}=element.getBoundingClientRect();
+      element.style.left=Math.max(4,Math.min(anchor.x,innerWidth-width-4))+'px';
+      element.style.top=Math.max(4,Math.min(anchor.y,innerHeight-height-4))+'px';
+    };
+    const observer=new ResizeObserver(position);
+    observer.observe(element);
+    window.addEventListener('resize',position);
+    position();
+    return {destroy(){observer.disconnect();window.removeEventListener('resize',position);}};
+  }
   function removeObjects(selection=ids){
     if(!editing || !selection.length)return;
     const removed=new Set(selection);
@@ -860,8 +872,7 @@
   let insertAt:{x:number;y:number}|undefined,linkPage=$state(''),linkUrl=$state('');
   function canvasMenu(e:MouseEvent){
     e.preventDefault();e.stopPropagation();focusArea='canvas';
-    menu={canvas:true,x:Math.max(0,Math.min(e.clientX,innerWidth-200)),
-      y:Math.max(0,Math.min(e.clientY,innerHeight-308)),point:worldPoint(e)};
+    menu={canvas:true,x:e.clientX,y:e.clientY,point:worldPoint(e)};
   }
   async function insert(kind:string){
     if(!editing)return;
@@ -2656,8 +2667,7 @@
   {/if}
 {/snippet}
 
-{#snippet colorPopup(id:string,color:string,disabled:boolean,apply:(color:string)=>void,reset?:()=>void,preview?:(color?:string)=>void)}
-  <div class="background-options" {id} popover="auto">
+{#snippet colorControls(color:string,disabled:boolean,apply:(color:string)=>void,reset?:()=>void,preview?:(color?:string)=>void)}
     <div class="background-presets" role="group" aria-label="Color presets">
       {#each framePalette as preset}
         <button type="button" title={preset} aria-label={'Use '+preset} aria-pressed={color.toLowerCase()===preset}
@@ -2679,10 +2689,13 @@
       {#if reset}<button class="color-action" type="button" {disabled} onclick={reset}>Reset</button>{/if}
     </div>
     {#if pickingColor && windowsColorPicker}<small role="status">Click a pixel · Esc to cancel</small>{/if}
-  </div>
 {/snippet}
 
-{#snippet backgroundPicker(object:Item, pickerId:string)}
+{#snippet colorPopup(id:string,color:string,disabled:boolean,apply:(color:string)=>void,reset?:()=>void,preview?:(color?:string)=>void)}
+  <div class="background-options" {id} popover="auto">{@render colorControls(color,disabled,apply,reset,preview)}</div>
+{/snippet}
+
+{#snippet backgroundPicker(object:Item, pickerId:string, contextual=false)}
   {@const field=object.kind==='Frame'?'frameBackground':'backgroundColor'}
   {@const color=object.kind==='Frame'?frameColorFor(object):object.backgroundColor??'#808080'}
   {@const owner=project}
@@ -2692,15 +2705,23 @@
     if(value) object[field]=value;else delete object[field];
     change();
   }}
+  {@const swatch=backgroundPreview?.item===object?backgroundPreview.color:color}
+  {@const preview=(value?:string)=>{
+    if(value)backgroundPreview={item:object,color:value};
+    else if(backgroundPreview?.item===object)backgroundPreview=undefined;
+  }}
+  {#if contextual}
+    <ContextFlyout label="Background color" {swatch} disabled={!editing}>
+      <div class="context-color-controls">{@render colorControls(color,!editing,update,()=>update(),preview)}</div>
+    </ContextFlyout>
+  {:else}
   <div class="background-picker">
     <button type="button" class="background-trigger" popovertarget={pickerId} onclick={event=>positionColorPopup(event,pickerId)}>
-      <span class="background-sample" style:--swatch={backgroundPreview?.item===object?backgroundPreview.color:color} aria-hidden="true"></span>Background color
+      <span class="background-sample" style:--swatch={swatch} aria-hidden="true"></span>Background color
     </button>
-    {@render colorPopup(pickerId,color,!editing,update,()=>update(),value=>{
-      if(value)backgroundPreview={item:object,color:value};
-      else if(backgroundPreview?.item===object)backgroundPreview=undefined;
-    })}
+    {@render colorPopup(pickerId,color,!editing,update,()=>update(),preview)}
   </div>
+  {/if}
 {/snippet}
 
 {#snippet imageTitle(image:Item)}
@@ -3173,7 +3194,8 @@
   {/if}
   </div>
   {#if menu && !androidViewer && !download}
-    <div class="app-menu" style:left={menu.x+'px'} style:top={Math.max(0,menu.y)+'px'} style:max-height={'calc(100dvh - '+(Math.max(0,menu.y)+8)+'px)'}>
+    {#key menu}
+    <div class="app-menu" use:placeContextMenu={menu}>
       {#if menu.page}
         {@const target=menu.page}
         {#if target.id!==current}
@@ -3183,7 +3205,7 @@
         <button disabled={!editing} onclick={()=>renamePage(target)}>Rename…</button>
         <button disabled={!editing} onclick={()=>choosePageImage(target)}>{target.coverImage?'Change image…':'Set image…'}</button>
         {#if target.coverImage}<button disabled={!editing} onclick={()=>removePageImage(target)}>Remove image</button>{/if}
-        <ContextFlyout label="Tags"><div class="object-departments"><fieldset disabled={!editing}>
+        <ContextFlyout label="Tags" disabled={!editing}><div class="object-departments"><fieldset disabled={!editing}>
         {#if target.parentId}<label><input type="checkbox" checked={target.departments===undefined} onchange={e=>{target.departments=e.currentTarget.checked?undefined:[...pageTags.get(target.id)??[]];change();}}/> Inherit from parent</label>{/if}
         {#each catalog as d}<label><input type="checkbox" checked={pageTags.get(target.id)?.includes(d.id)??false} onchange={e=>togglePageTag(target,d.id,e.currentTarget.checked)}/><i class="department-dot" style:background={d.color}></i>{d.name}</label>{/each}
         </fieldset></div></ContextFlyout>
@@ -3199,37 +3221,36 @@
         <hr/>
         <button disabled={!editing} onclick={()=>requestDelete(target)}>Delete page…</button>
       {:else if menu.canvas}
-        {#key menu}
-          <ContextFlyout label="New">
+          <ContextFlyout label="New" disabled={!editing}>
             <div>
               {#each ['Note','Image','Frame','Drawing','Table','Page link','Web link',...(isTauri()?(onlineProject?['File']:['File','Folder']):[])] as kind}
-                <button disabled={!editing} onclick={()=>insert(kind)}>{kind}</button>
+                <button disabled={!editing} onclick={()=>insert(kind)}>{kind}{#if ['Image','Page link','Web link','File','Folder'].includes(kind)}…{/if}</button>
               {/each}
             </div>
           </ContextFlyout>
-        {/key}
         <hr/>
         <button disabled={!editing} onclick={()=>void pasteFromMenu(menu?.point)}>Paste</button>
         <hr/>
         <button onclick={()=>{menu=undefined;exporter.show(board);}}>Export page as PDF…</button>
       {:else}
-        {#if menu.item}<button onclick={()=>showComments(menu!.item!)}>Conversations…</button>{/if}
-        <button disabled={!picked.length} onclick={()=>copyObjects(false)}>Copy</button>
-        <button disabled={!editing || !picked.length} onclick={()=>copyObjects(true)}>Cut</button>
-        <button disabled={!editing} onclick={()=>void pasteFromMenu()}>Paste</button>
-        <hr/>
+        {@const linkedPage=active?.kind==='Page link'?objectLink(active):undefined}
+        {#if active?.attachment || active?.url}<button onclick={()=>{menu=undefined;void openResource(active!);}}>Open</button>
+        {:else if linkedPage && project.pages.some(page=>page.id===linkedPage.pageId)}
+          <button onclick={()=>{menu=undefined;void follow(linkedPage);}}>Open linked page</button>
+        {/if}
         <button onclick={()=>{fit();menu=undefined;}}>Focus selection</button>
-        <ContextFlyout label="Tags"><div class="object-departments">{@render objectTagFields()}</div></ContextFlyout>
-        {#if menu.item}{@render backgroundPicker(menu.item,'context-background')}{/if}
+        <hr/>
         {#if active?.kind==='Image'}{@render imageTitle(active)}{/if}
+        {#if menu.item}{@render backgroundPicker(menu.item,'context-background',true)}{/if}
         {#if menu.item?.kind==='Image'}
           {@const image=menu.item}
           <button disabled={!editing} onclick={()=>chooseCoverPage(image)}>Set as page image…</button>
         {/if}
-        {#if active?.attachment || active?.url}<button onclick={()=>{menu=undefined;void openResource(active!);}}>Open</button>{/if}
+        <ContextFlyout label="Tags" disabled={!editing}><div class="object-departments">{@render objectTagFields()}</div></ContextFlyout>
         {#if picked.length===1}<button disabled={!editing} onclick={()=>{menu=undefined;chooseLink();}}>Link object…</button>{/if}
+        <hr/>
         {#if picked.length>1}
-          <ContextFlyout label="Arrange">
+          <ContextFlyout label="Arrange" disabled={!editing}>
           <ContextFlyout label="Alignment">
           {#each ['Horizontal','Vertical'] as axis}
             <div class="align-group" role="group" aria-label={axis+' alignment'}><small>{axis} alignment</small><div>
@@ -3254,9 +3275,18 @@
           </ContextFlyout>
           </ContextFlyout>
         {/if}
+        <button disabled={!picked.length} onclick={()=>copyObjects(false)}>Copy</button>
+        <button disabled={!editing || !picked.length} onclick={()=>copyObjects(true)}>Cut</button>
+        <button disabled={!editing} onclick={()=>void pasteFromMenu()}>Paste</button>
+        {#if menu.item}
+          <hr/>
+          <button onclick={()=>showComments(menu!.item!)}>Conversations…</button>
+        {/if}
+        <hr/>
         <button disabled={!editing} onclick={()=>removeObjects()}>Delete selection</button>
       {/if}
     </div>
+    {/key}
   {/if}
   <div class="status" role="status"><i></i>{#if download}
     <progress aria-label="Loading project canvases" value={download.done} max={download.total}></progress>
