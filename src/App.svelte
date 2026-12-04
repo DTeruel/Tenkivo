@@ -3176,18 +3176,23 @@
     <div class="app-menu" style:left={menu.x+'px'} style:top={Math.max(0,menu.y)+'px'} style:max-height={'calc(100dvh - '+(Math.max(0,menu.y)+8)+'px)'}>
       {#if menu.page}
         {@const target=menu.page}
-        {#if target.id!==current}<button onclick={()=>{void navigate(target);menu=undefined;}}>Open page</button>{/if}
+        {#if target.id!==current}
+          <button onclick={()=>{void navigate(target);menu=undefined;}}>{target.folder?'Open folder':'Open page'}</button>
+          <hr/>
+        {/if}
         <button disabled={!editing} onclick={()=>renamePage(target)}>Rename…</button>
-        <button disabled={!editing} onclick={()=>convertPage(target)}>{target.folder?'Convert to page':'Convert to folder'}</button>
-        <button disabled={!editing} onclick={()=>{newPage(target);menu=undefined;}}>Add child page…</button>
         <button disabled={!editing} onclick={()=>choosePageImage(target)}>{target.coverImage?'Change image…':'Set image…'}</button>
         {#if target.coverImage}<button disabled={!editing} onclick={()=>removePageImage(target)}>Remove image</button>{/if}
         <ContextFlyout label="Tags"><div class="object-departments"><fieldset disabled={!editing}>
         {#if target.parentId}<label><input type="checkbox" checked={target.departments===undefined} onchange={e=>{target.departments=e.currentTarget.checked?undefined:[...pageTags.get(target.id)??[]];change();}}/> Inherit from parent</label>{/if}
         {#each catalog as d}<label><input type="checkbox" checked={pageTags.get(target.id)?.includes(d.id)??false} onchange={e=>togglePageTag(target,d.id,e.currentTarget.checked)}/><i class="department-dot" style:background={d.color}></i>{d.name}</label>{/each}
         </fieldset></div></ContextFlyout>
+        <hr/>
+        <button disabled={!editing} onclick={()=>{newPage(target);menu=undefined;}}>Add child page…</button>
+        <button disabled={!editing} onclick={()=>convertPage(target)}>{target.folder?'Convert to page':'Convert to folder'}</button>
         <button onclick={()=>copyPage(target)}>Copy page</button>
         <button disabled={!editing || !pageClipboard} onclick={()=>void pastePage()}>Paste page</button>
+        <hr/>
         <button onclick={()=>showComments(target)}>Conversations…</button>
         <button onclick={()=>showPageHistory(target)}>View page history…</button>
         <button onclick={()=>{exporter.show(target);menu=undefined;}}>Export page as PDF…</button>
