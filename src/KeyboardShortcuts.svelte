@@ -22,6 +22,7 @@
       {action:'Undo',keys:['Ctrl / Cmd + Z']},
       {action:'Redo',keys:['Ctrl / Cmd + Shift + Z','Ctrl / Cmd + Y']},
       {action:'Delete selection or focused page',keys:['Delete']},
+      {action:'Rename focused page or folder',keys:['F2']},
       {action:'Resize proportionally',keys:['Shift + corner drag']},
       {action:'Snap to object edges, centers, or the grid',keys:['Ctrl + drag selection']},
       {action:'Snap resize or rotation',keys:['Ctrl + drag handle']},

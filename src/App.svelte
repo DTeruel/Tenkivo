@@ -2109,6 +2109,24 @@
     creationError='';draftUsers=[];draftName='';draftDescription='';draftCatalog=[];selectedTagPreset='';ask('New project');
   }
   function ask(type:string){dialogType=type;name='';dialog.showModal();}
+  function renamePage(page:Page){
+    if(!editing)return;
+    pendingPage=page;
+    menu=undefined;
+    ask(page.folder?'Rename folder':'Rename page');
+    name=page.name;
+    void tick().then(()=>dialog.querySelector<HTMLInputElement>('.rename-page-input')?.select());
+  }
+  function applyPageName(){
+    const page=pendingPage, next=name.trim();
+    if(!editing || !page || !project.pages.includes(page) || !next)return;
+    if(next!==page.name){
+      commit();typingField=null;
+      page.name=next;
+      change();
+    }
+    dialog.close();
+  }
   type UnsavedAction='exit'|'close'|'open'|'create'|'reload';
   type UnsavedChoice='save'|'discard'|'cancel';
   const unsavedLabels:Record<UnsavedAction,{action:string;save:string}> = {
@@ -2882,7 +2900,9 @@
       <button class="page" class:chosen={p.id===current} data-drop={treeDrop.startsWith(p.id+' ')?treeDrop.split(' ').at(-1):''}
         onpointerdown={e=>pageDown(e,p)} draggable={editing && !isTauri()} ondragstart={e=>{draggingPage=p.id;e.dataTransfer?.setData('studio/page',p.id);}}
         ondragend={()=>{treeDrop='';draggingPage='';}} ondragover={e=>{if(editing && draggingPage){e.preventDefault();treeDrop=p.id+' '+placement(e);}}}
-        ondrop={e=>movePage(e,p)} oncontextmenu={e=>{focusArea='tree';context(e,p);}} data-page={p.id} onfocus={()=>focusArea='tree'} onclick={()=>{if(suppressPageClick){suppressPageClick=false;return;}focusArea='tree';void navigate(p);}}><span aria-hidden="true">{p.folder?'📁':'▧'}</span><span class="page-name">{p.name}</span></button>
+        ondrop={e=>movePage(e,p)} oncontextmenu={e=>{focusArea='tree';context(e,p);}} data-page={p.id} onfocus={()=>focusArea='tree'}
+        onkeydown={e=>{if(e.key==='F2'){e.preventDefault();e.stopPropagation();if(editing)renamePage(p);else status=readHint;}}}
+        onclick={()=>{if(suppressPageClick){suppressPageClick=false;return;}focusArea='tree';void navigate(p);}}><span aria-hidden="true">{p.folder?'📁':'▧'}</span><span class="page-name">{p.name}</span></button>
       {@render tagDots(pageTags.get(p.id)??[])}
       {#if unreadCount}<button class="unread-comments" title="Read unread comments" aria-label={'Unread comments on '+p.name} onclick={()=>showComments(unreadComments(p)?p:p.items.find(o=>unreadComments(o))!)}>● {unreadCount}</button>{/if}
       {#if editorsByPage.get(p.id)?.length}
@@ -3157,6 +3177,7 @@
       {#if menu.page}
         {@const target=menu.page}
         {#if target.id!==current}<button onclick={()=>{void navigate(target);menu=undefined;}}>Open page</button>{/if}
+        <button disabled={!editing} onclick={()=>renamePage(target)}>Rename…</button>
         <button disabled={!editing} onclick={()=>convertPage(target)}>{target.folder?'Convert to page':'Convert to folder'}</button>
         <button disabled={!editing} onclick={()=>{newPage(target);menu=undefined;}}>Add child page…</button>
         <button disabled={!editing} onclick={()=>choosePageImage(target)}>{target.coverImage?'Change image…':'Set image…'}</button>
@@ -3572,6 +3593,11 @@
     <div class="log-list">{#each [...diagnostics.entries].reverse() as entry}<article><time>{new Date(entry.time).toLocaleString()}</time><strong>{entry.level.toUpperCase()} · {entry.context}</strong><pre>{entry.message}</pre></article>{:else}<p>No activity recorded in this session.</p>{/each}</div>
   {:else if dialogType==='Empty trash'}<p>Remove {project.trash?.length} {project.trash?.length===1?'page':'pages'} from this project’s trash?</p>
     <div class="dialog-actions"><button onclick={()=>dialog.close()}>Cancel</button><button onclick={emptyTrash}>Empty trash</button></div>
+  {:else if dialogType==='Rename page' || dialogType==='Rename folder'}
+    <form onsubmit={e=>{e.preventDefault();applyPageName();}}>
+      <label>Name<input class="rename-page-input" required bind:value={name}/></label>
+      <div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!name.trim()}>Rename</button></div>
+    </form>
   {:else if dialogType==='Delete page' && pendingPage}<p>Move “{pendingPage.name}” to the trash? Its child pages will move up one level.</p><div class="dialog-actions"><button onclick={()=>dialog.close()}>Cancel</button><button onclick={deletePage}>Move to trash</button></div>
   {:else if dialogType==='Keyboard shortcuts'}
     <KeyboardShortcuts/>
