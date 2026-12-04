@@ -53,6 +53,7 @@
   import type { Department, Destination, Item, Kind, Page, TextLink, ProjectUser, PageVersion, BrushStroke, ObjectPort, Project } from './model';
 
   const tenkivoIcon=new URL('../src-tauri/icons/icon.png',import.meta.url).href;
+  import {renderImagePlaceholder} from './image-placeholder';
   let appVersion=$state('Loading…');
 
   function fitText(node:HTMLElement, options:{enabled?:boolean;size:number;text:string}){
@@ -870,6 +871,24 @@
     }catch(err){importError=String(err);}finally{copying=false;}
   }
   let insertAt:{x:number;y:number}|undefined,linkPage=$state(''),linkUrl=$state('');
+  const placeholderPresets=[[256,256],[512,512],[1024,1024],[2048,2048],[512,256],[1024,512],[1920,1080],[1080,1920]];
+  let placeholderWidth=$state<number|undefined>(512),placeholderHeight=$state<number|undefined>(512);
+  let placeholderText=$state(''),placeholderWorking=$state(false),placeholderError=$state('');
+  function validTextureSize(value:number|undefined):value is number{
+    return value!==undefined && Number.isInteger(value) && value>=1 && value<=4096;
+  }
+  async function createImagePlaceholder(){
+    if(!editing || placeholderWorking || !validTextureSize(placeholderWidth) || !validTextureSize(placeholderHeight))return;
+    const owner=project,page=board,position=insertAt;
+    placeholderWorking=true;placeholderError='';
+    try{
+      const file=await renderImagePlaceholder(placeholderWidth,placeholderHeight,placeholderText.trim(),tenkivoIcon);
+      if(!dialog.open || dialogType!=='Image placeholder' || !editing || project!==owner || board!==page)return;
+      dialog.close();
+      await importImages([file],position?.x,position?.y);
+    }catch(error){recordError('Image placeholder',error);placeholderError=String(error);}
+    finally{placeholderWorking=false;}
+  }
   function canvasMenu(e:MouseEvent){
     e.preventDefault();e.stopPropagation();focusArea='canvas';
     menu={canvas:true,x:e.clientX,y:e.clientY,point:worldPoint(e)};
@@ -881,6 +900,10 @@
     if(kind==='Note' || kind==='Frame' || kind==='Table'){add(kind,insertAt);return;}
     if(kind==='Page link'){linkPage=project.pages.find(p=>p.id!==current)?.id??current;ask('Add page link');return;}
     if(kind==='Web link'){linkUrl='';ask('Add web link');return;}
+    if(kind==='Image placeholder'){
+      placeholderWidth=512;placeholderHeight=512;placeholderText='';placeholderError='';
+      ask('Image placeholder');return;
+    }
     if(!isTauri()){imageInput.click();return;}
     try{
       const value=await open({multiple:true,directory:kind==='Folder',filters:kind==='Image'?[{name:'Images',extensions:['png','jpg','jpeg','gif','webp']}]:undefined});
@@ -3223,8 +3246,8 @@
       {:else if menu.canvas}
           <ContextFlyout label="New" disabled={!editing}>
             <div>
-              {#each ['Note','Image','Frame','Drawing','Table','Page link','Web link',...(isTauri()?(onlineProject?['File']:['File','Folder']):[])] as kind}
-                <button disabled={!editing} onclick={()=>insert(kind)}>{kind}{#if ['Image','Page link','Web link','File','Folder'].includes(kind)}…{/if}</button>
+              {#each ['Note','Image','Image placeholder','Frame','Drawing','Table','Page link','Web link',...(isTauri()?(onlineProject?['File']:['File','Folder']):[])] as kind}
+                <button disabled={!editing} onclick={()=>insert(kind)}>{kind}{#if ['Image','Image placeholder','Page link','Web link','File','Folder'].includes(kind)}…{/if}</button>
               {/each}
             </div>
           </ContextFlyout>
@@ -3622,6 +3645,27 @@
   {:else if dialogType==='Add page link'}
     <form onsubmit={e=>{e.preventDefault();const p=project.pages.find(v=>v.id===linkPage);if(p)addPageLink(p,insertAt);dialog.close();}}>
       <label>Page<select bind:value={linkPage}>{#each project.pages as p}<option value={p.id}>{p.name}</option>{/each}</select></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button>Add link</button></div></form>
+  {:else if dialogType==='Image placeholder'}
+    <form onsubmit={event=>{event.preventDefault();void createImagePlaceholder();}}>
+      <label>Text (optional)<textarea bind:value={placeholderText} rows="3" maxlength="240" disabled={placeholderWorking}></textarea></label>
+      <label>Size preset<select value={placeholderPresets.some(([w,h])=>w===placeholderWidth && h===placeholderHeight)?placeholderWidth+'x'+placeholderHeight:''}
+        disabled={placeholderWorking} onchange={event=>{
+          if(!event.currentTarget.value)return;
+          [placeholderWidth,placeholderHeight]=event.currentTarget.value.split('x').map(Number);
+        }}>
+        <option value="">Custom</option>
+        {#each placeholderPresets as [w,h]}<option value={w+'x'+h}>{w} × {h}</option>{/each}
+      </select></label>
+      <div class="placeholder-dimensions">
+        <label>Width (px)<input type="number" min="1" max="4096" step="1" required bind:value={placeholderWidth} disabled={placeholderWorking}/></label>
+        <label>Height (px)<input type="number" min="1" max="4096" step="1" required bind:value={placeholderHeight} disabled={placeholderWorking}/></label>
+      </div>
+      {#if placeholderError}<p role="alert">{placeholderError}</p>{/if}
+      <div class="dialog-actions">
+        <button type="button" disabled={placeholderWorking} onclick={()=>dialog.close()}>Cancel</button>
+        <button disabled={placeholderWorking || !validTextureSize(placeholderWidth) || !validTextureSize(placeholderHeight)}>{placeholderWorking?'Creating…':'Create image'}</button>
+      </div>
+    </form>
   {:else if dialogType==='Add web link'}
     <form onsubmit={e=>{e.preventDefault();if(insertUrl(linkUrl,insertAt?.x,insertAt?.y))dialog.close();}}><label>URL<input type="url" required bind:value={linkUrl}/></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!webAddress(linkUrl)}>Add link</button></div></form>
   {:else if dialogType==='Editor logs'}
