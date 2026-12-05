@@ -853,7 +853,7 @@
           const body=await invoke<string>('read_markdown',{project:'',attachment:{path:file,local:false,folder:false}});
           const attachment=await invoke<Attachment>('stage_markdown',{repo,name,body});
           if(!stillEditing())return;
-          add('Note',{name,attachment,body,markdown:true,markdownBaseline:body,x:left,y:top,w:420,h:300});
+          add('Note',{name,attachment,body,markdown:true,markdownBaseline:body,x:left,y:top});
         }else if(/\.(png|jpg|jpeg|gif|webp)$/i.test(name)){
           await importEmbeddedImages([{name,read:()=>invoke<string>('read_embedded_image',{path:file})}],left,top,false);
         }else{
@@ -875,7 +875,7 @@
       for(const [i,v] of items.entries()){
         if(!v.attachment.folder && /\.md$/i.test(v.name)){
           const body=await invoke<string>('read_markdown',{project:path,attachment:v.attachment});
-          add('Note',{name:v.name,attachment:v.attachment,body,markdown:true,markdownBaseline:body,x:dropAt.x+i*22,y:dropAt.y+i*22,w:420,h:300});
+          add('Note',{name:v.name,attachment:v.attachment,body,markdown:true,markdownBaseline:body,x:dropAt.x+i*22,y:dropAt.y+i*22});
           continue;
         }
         const media=mediaKind(v.attachment);
@@ -2057,6 +2057,31 @@
   function add(kind:Kind, extra:Partial<Item>={}) {
     if(!editing)return;
     const o=item(kind,kind==='Note'?'New note':kind,(width/2-tx)/zoom-110,(height/2-ty)/zoom-60,{inheritDepartment:true,...extra});
+    if(kind==='Note' && o.markdown){
+      const card=document.createElement('div');
+      card.className='object markdown-measure';
+      card.setAttribute('aria-hidden','true');
+      const caption=document.createElement('div');
+      caption.className='caption';
+      caption.textContent=o.name;
+      if(itemTags(o).length){
+        const tags=document.createElement('span');
+        tags.className='page-tags';
+        caption.append(tags);
+      }
+      const content=document.createElement('div');
+      content.className='body markdown-preview';
+      content.style.fontSize=o.size+'px';
+      content.innerHTML=renderMarkdown(o.body);
+      card.append(caption,content);
+      (viewport??document.body).append(card);
+      try{
+        // Layout dimensions are in canvas units, independent of the current zoom.
+        o.w=Math.max(card.offsetWidth,content.scrollWidth+2);
+        card.style.maxWidth='none';card.style.width=o.w+'px';
+        o.h=Math.max(40,card.offsetHeight+2);
+      }finally{card.remove();}
+    }
     if(kind==='Table'){
       o.tableRows=Array.from({length:4},()=>Array<string>(4).fill(''));
       o.w=440;o.h=190;

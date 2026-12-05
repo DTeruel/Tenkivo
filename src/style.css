@@ -1,4 +1,6 @@
 *{box-sizing:border-box}
+.object.markdown-measure{position:absolute;visibility:hidden;pointer-events:none;left:0;top:0;width:max-content;min-width:230px;max-width:680px;height:auto}
+.object.markdown-measure .markdown-preview{flex:none;overflow:visible}
 .object .markdown-preview{white-space:normal;overflow:auto;overflow-wrap:anywhere;flex:1}
 .markdown-preview>:first-child{margin-top:0}.markdown-preview>:last-child{margin-bottom:0}
 .markdown-preview pre{white-space:pre-wrap}.markdown-preview table{border-collapse:collapse}.markdown-preview :is(td,th){border:1px solid var(--line);padding:3px 6px}
