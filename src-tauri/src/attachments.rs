@@ -274,6 +274,60 @@ pub fn clipboard_attachment_path(project: String, attachment: Attachment) -> Res
     resolve(&project, &attachment)
 }
 
+fn markdown_path(project: &str, attachment: &Attachment) -> Result<PathBuf, String> {
+    let path=resolve(project,attachment)?;
+    if attachment.folder || !path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("md")) {
+        return Err("Choose a Markdown file.".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn read_markdown(project:String,attachment:Attachment)->Result<String,String>{
+    fs::read_to_string(markdown_path(&project,&attachment)?).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+pub fn save_markdown(project:String,mut attachment:Attachment,previous:String,body:String)->Result<Attachment,String>{
+    use std::io::Write;
+    let path=markdown_path(&project,&attachment)?;
+    let current=fs::read_to_string(&path).map_err(|e|e.to_string())?;
+    if current==body{return Ok(attachment);}
+    if current!=previous{return Err(format!("{} changed on disk. Relink it before saving.",path.display()));}
+    let parent=path.parent().ok_or("Missing Markdown folder")?;
+    let mut tmp=tempfile::Builder::new().suffix(".md").tempfile_in(parent).map_err(|e|e.to_string())?;
+    tmp.write_all(body.as_bytes()).map_err(|e|e.to_string())?;
+    if attachment.local{
+        let root=super::project_file(&project)?.with_extension("assets");
+        attachment.path=shared_copy(tmp.path(),&root).map_err(|e|e.to_string())?;
+    }else{
+        tmp.persist(path).map_err(|e|e.error.to_string())?;
+    }
+    Ok(attachment)
+}
+
+#[cfg(test)]
+#[test]
+fn markdown_sync_preserves_copies_and_external_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("notes.md");
+    let project = dir.path().join("project.tkv").to_string_lossy().into_owned();
+    fs::write(&source, "# Original").unwrap();
+    let import_note = |copy| import(&project, vec![source.to_string_lossy().into_owned()], copy)
+        .unwrap().remove(0).attachment;
+    let copy = import_note(true);
+    let old = resolve(&project, &copy).unwrap();
+    let updated = save_markdown(project.clone(), copy, "# Original".into(), "**New**".into()).unwrap();
+    assert_eq!(read_markdown(project.clone(), updated).unwrap(), "**New**");
+    assert_eq!(fs::read_to_string(old).unwrap(), "# Original");
+    let linked = import_note(false);
+    save_markdown(project.clone(), linked, "# Original".into(), "# Revised".into()).unwrap();
+    assert_eq!(fs::read_to_string(&source).unwrap(), "# Revised");
+    assert!(save_markdown(project, Attachment {path:source.to_string_lossy().into_owned(),local:false,folder:false,shared:None},
+        "# Original".into(),"stale".into()).is_err());
+    assert_eq!(fs::read_to_string(source).unwrap(), "# Revised");
+}
+
 #[tauri::command]
 pub async fn attachment_image(project: String, attachment: Attachment) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {

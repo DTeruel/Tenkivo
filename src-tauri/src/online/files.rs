@@ -217,7 +217,18 @@ pub async fn stage_online_attachment(
     let bytes = tauri::async_runtime::spawn_blocking(move || read_bytes(&path))
         .await
         .map_err(|e| e.to_string())??;
-    let sha256 = hash(&bytes);
+    stage_bytes(&state,&repo,name,&bytes)
+}
+
+#[tauri::command]
+pub fn stage_markdown(state:State<'_,Online>,repo:String,name:String,body:String)->Result<Attachment,String>{
+    validate_name(&name)?;
+    if !name.to_ascii_lowercase().ends_with(".md"){return Err("Expected Markdown file".into());}
+    stage_bytes(&state,&repo,name,body.as_bytes())
+}
+
+fn stage_bytes(state:&Online,repo:&str,name:String,bytes:&[u8])->Result<Attachment,String>{
+    let sha256 = hash(bytes);
     let staged = staged_file(&state, &repo, &sha256)?;
     if !staged.is_file() {
         write_file(&staged, &bytes)?;

@@ -35,6 +35,7 @@
   import { open, save, confirm } from './diagnostics.svelte';
   import { frameHeaderText, defaultCatalog, tagPresets, availablePresetTags, addTagPreset, editBody, item, page, snapDefaults, textParts, treeRows, validProject, migrateLegacyDiagrams } from './model';
   import {richNote} from './richNote';
+  import {renderMarkdown,looksLikeMarkdown} from './markdown';
   import {toggleStyle,type NoteStyle} from './model';
   let backgroundPreview=$state<{item:Item;color:string}>();
   const framePalette=[
@@ -44,7 +45,12 @@
   const noteStyles:NoteStyle[]=['bold','italic','underline'];
   function formatNote(style:NoteStyle){
     if(!editing || !active || range?.id!==active.id || range.start===range.end)return;
-    toggleStyle(active,range.start,range.end,style);change();
+    if(active.markdown){
+      const marker=style==='bold'?'**':style==='italic'?'*':'<u>';
+      const end=style==='underline'?'</u>':marker;
+      active.body=active.body.slice(0,range.start)+marker+active.body.slice(range.start,range.end)+end+active.body.slice(range.end);
+    }else toggleStyle(active,range.start,range.end,style);
+    change();
   }
   import ContextFlyout from './ContextFlyout.svelte';
   import { bounds, contains, resize, mapChild, enclosure, snap } from './geometry';
@@ -843,7 +849,12 @@
         if(!await confirmOnlineFile(name,bytes))continue;
         if(!stillEditing())return;
         const left=x+index*18,top=y+index*18;
-        if(/\.(png|jpg|jpeg|gif|webp)$/i.test(name)){
+        if(/\.md$/i.test(name)){
+          const body=await invoke<string>('read_markdown',{project:'',attachment:{path:file,local:false,folder:false}});
+          const attachment=await invoke<Attachment>('stage_markdown',{repo,name,body});
+          if(!stillEditing())return;
+          add('Note',{name,attachment,body,markdown:true,markdownBaseline:body,x:left,y:top,w:420,h:300});
+        }else if(/\.(png|jpg|jpeg|gif|webp)$/i.test(name)){
           await importEmbeddedImages([{name,read:()=>invoke<string>('read_embedded_image',{path:file})}],left,top,false);
         }else{
           const attachment=await invoke<Attachment>('stage_online_attachment',{repo,path:file});
@@ -862,6 +873,11 @@
       if(local && !path){await saveFile();if(!path){importError='Save the project to choose where its assets will live.';return;}}
       const items=await invoke<{name:string;image:boolean;attachment:Attachment}[]>('import_attachments',{project:path,paths:[...incoming],local});
       for(const [i,v] of items.entries()){
+        if(!v.attachment.folder && /\.md$/i.test(v.name)){
+          const body=await invoke<string>('read_markdown',{project:path,attachment:v.attachment});
+          add('Note',{name:v.name,attachment:v.attachment,body,markdown:true,markdownBaseline:body,x:dropAt.x+i*22,y:dropAt.y+i*22,w:420,h:300});
+          continue;
+        }
         const media=mediaKind(v.attachment);
         add(v.image?'Image':'Attachment',{name:v.name,attachment:v.attachment,department:v.image?'Art':'Design',
           x:dropAt.x+i*22,y:dropAt.y+i*22,w:media==='video'?360:v.image || media==='audio'?300:230,
@@ -943,6 +959,7 @@
     try{
       const file=await open({directory:previous.folder});
       if(!file)return;
+      const markdown=o.markdown?await invoke<string>('read_markdown',{project:'',attachment:{path:file,local:false,folder:false}}):undefined;
       let replacement:Attachment;
       if(previous.shared && repo){
         const bytes=await invoke<number>('online_attachment_size',{path:file});
@@ -950,7 +967,9 @@
         replacement=await invoke<Attachment>('stage_online_attachment',{repo,path:file});
       }else replacement={...previous,path:file,local:false};
       if(project!==owner || !editing || !owner.pages.includes(sourcePage) || !sourcePage.items.includes(o) || o.attachment!==previous)return;
-      o.attachment=replacement;change();
+      o.attachment=replacement;
+      if(markdown!==undefined){o.body=markdown;o.markdownBaseline=markdown;}
+      change();
     }catch(error){status='Could not replace the attachment. '+String(error);}
   }
   function insertUrl(text:string,x?:number,y?:number){
@@ -983,14 +1002,14 @@
       else void importImages(images,point?.x,point?.y);
     }
     else if(canvasClipboard && text===canvasClipboard.token)void pasteObjects(point);
-    else if(!insertUrl(text,point?.x,point?.y))add('Note',{...point,body:text});
+    else if(!insertUrl(text,point?.x,point?.y))add('Note',{...point,body:text,markdown:looksLikeMarkdown(text)});
     return true;
   }
   function paste(e:ClipboardEvent){
     if(canvasClipboardBlocked(e.target) || !e.clipboardData)return;
     const data=e.clipboardData;
     const images=[...data.files].filter(file=>file.type.startsWith('image/'));
-    const text=data.getData('text/plain') || data.getData('text/uri-list').split(/\r?\n/).find(line=>line && !line.startsWith('#')) || '';
+    const text=data.getData('text/markdown') || data.getData('text/plain') || data.getData('text/uri-list').split(/\r?\n/).find(line=>line && !line.startsWith('#')) || '';
     if(pasteCanvasContent(text,images))e.preventDefault();
   }
   async function pasteFromMenu(point?:{x:number;y:number}){
@@ -1503,11 +1522,26 @@
     await navigate(p);
     if(target){if(p.folder){folderCanvas=p.id;await tick();}if(!matchesTags(itemTags(target),filters)){status='Destination hidden by tag filters.';return;}ids=[target.id];fit([target]);}
   }
+  function markdownLinks(node:HTMLElement){
+    function click(event:MouseEvent){
+      const link=(event.target as Element).closest('a');
+      if(!link)return;
+      event.preventDefault();
+      const href=link.getAttribute('href')??'';
+      if(href.startsWith('tenkivo:')){
+        const [pageId,itemId]=href.slice(8).split('#').map(decodeURIComponent);
+        void follow({pageId,itemId});
+      }else if(webAddress(href))void follow({pageId:'',url:href});
+    }
+    node.addEventListener('click',click);
+    return {destroy(){node.removeEventListener('click',click);}};
+  }
   function remember(o:Item, field:HTMLTextAreaElement) {
     range={id:o.id,start:field.selectionStart,end:field.selectionEnd};
   }
   function updateText(o:Item, field:HTMLTextAreaElement) {
     editBody(o,field.value,Math.min(beforeStart ?? Infinity,field.selectionStart));
+    if(!o.styles?.length && !o.textLinks?.length && looksLikeMarkdown(o.body))o.markdown=true;
     beforeStart=undefined;remember(o,field);change();
   }
   let webTarget=$state(''), linkType=$state('project');
@@ -1523,6 +1557,11 @@
     if(!editing || !active)return;
     if(draftRange){
       const {start,end}=draftRange;
+      if(active.markdown && to){
+        const href=to.url??'tenkivo:'+encodeURIComponent(to.pageId)+(to.itemId?'#'+encodeURIComponent(to.itemId):'');
+        active.body=active.body.slice(0,start)+'['+active.body.slice(start,end)+']('+href+')'+active.body.slice(end);
+        change();dialog.close();range=undefined;return;
+      }
       const kept:TextLink[]=[];
       for(const old of active.textLinks ?? []){
         if(old.end<=start || old.start>=end){kept.push(old);continue;}
@@ -1826,7 +1865,7 @@
   let viewerOrigin={x:0,y:0};
   function viewerDown(event:PointerEvent){
     const target=event.target;
-    if(event.button!==0 || !(target instanceof Element) || target.closest('button,input,textarea,select,audio,video,iframe'))return;
+    if(event.button!==0 || !(target instanceof Element) || target.closest('a,button,input,textarea,select,audio,video,iframe'))return;
     if(!viewerPointers.size){
       viewerOrigin={x:event.clientX,y:event.clientY};
       viewerTap=target.closest('[data-id]');
@@ -1857,7 +1896,7 @@
     if(event.type!=='pointerup' || viewerPointers.size || !tap)return;
     const object=board.items.find(item=>item.id===tap.getAttribute('data-id'));
     if(!object)return;
-    if(object.attachment || object.url)void openResource(object);
+    if(!object.markdown && (object.attachment || object.url))void openResource(object);
     else{const link=objectLink(object);if(link)void follow(link);}
   }
   type Guide={axis:'x'|'y';position:number;start:number;end:number};
@@ -1893,7 +1932,7 @@
     change();
   }
   function down(e:PointerEvent) {
-    if(e.button>1 || (e.button===0 && (e.target as HTMLElement).closest('input,textarea,[contenteditable],button,audio,video,.drawing-toolbar')))return;
+    if(e.button>1 || (e.button===0 && (e.target as HTMLElement).closest('a,input,textarea,[contenteditable],button,audio,video,.drawing-toolbar')))return;
     if(e.button===0 && cropping){cropEdit=undefined;return;}
     focusArea='canvas';menu=undefined;selectedConnection='';
     if(drawingMode && editing && e.button===0){
@@ -1995,7 +2034,18 @@
       cropEdit={item:o,area:o.imageCrop?{...o.imageCrop}:{x:0,y:0,width:1,height:1}};
       return;
     }
-    if(o.attachment || o.url){await openResource(o);return;}
+    if(o.markdown && editing){
+      const page=board;
+      if(o.attachment && !o.attachment.shared && o.markdownBaseline===o.body){
+        try{
+          const body=await invoke<string>('read_markdown',{project:path,attachment:o.attachment});
+          if(board!==page || !editing)return;
+          if(o.body!==body){o.body=body;o.markdownBaseline=body;change();}
+        }catch(error){status=String(error);}
+      }
+      inline=o.id;await tick();viewport.querySelector<HTMLTextAreaElement>('.markdown-editor')?.focus();return;
+    }
+    if(!o.markdown && (o.attachment || o.url)){await openResource(o);return;}
     const to=objectLink(o);
     if(to && (!editing || o.kind==='Page link'))await follow(to);
     else if(!editing)status=readHint;
@@ -2334,6 +2384,26 @@
     },autosaveMinutes*60_000);
     return ()=>clearInterval(timer);
   });
+  const markdownWrites=new WeakMap<Item,Promise<void>>();
+  function syncMarkdown(note:Item,location:string,remote:OnlineProject|undefined):Promise<void>{
+    const pending=markdownWrites.get(note);
+    if(pending)return pending.then(()=>syncMarkdown(note,location,remote));
+    const attachment=note.attachment,body=note.body;
+    if(!note.markdown || !attachment || note.markdownBaseline===undefined || note.markdownBaseline===body)return Promise.resolve();
+    const owner=project;
+    const write=remote
+      ? invoke<Attachment>('stage_markdown',{repo:remote.repo,name:attachment.path,body})
+      : invoke<Attachment>('save_markdown',{project:location,attachment,previous:note.markdownBaseline,body});
+    const result=write.then(updated=>{
+      if(project!==owner || note.attachment!==attachment)return;
+      note.attachment=updated;note.markdownBaseline=body;change();
+    }).finally(()=>markdownWrites.delete(note));
+    markdownWrites.set(note,result);
+    return result;
+  }
+  function finishMarkdown(note:Item){
+    void syncMarkdown(note,path,onlineProject).catch(error=>{status=String(error);recordError('Save Markdown',error);});
+  }
   async function saveFile(){
     if(androidViewer || download)return;
     if(busy)return;busy=true;
@@ -2342,6 +2412,9 @@
       if(remote && (!account || !remote.writable)){status='Sign in to GitHub with write access to save this project.';return;}
       const location=isTauri() && !remote?(path || await save({defaultPath:project.name+'.tkv',filters:fileFilters})):'';
       if(isTauri() && !remote && !location)return;
+      for(const page of project.pages)for(const note of page.items){
+        if(note.markdown && note.attachment)await syncMarkdown(note,location??'',remote);
+      }
       const snapshot=snapshotForSave(!!remote);
       const raw=snapshot.raw;
       if(remote){
@@ -3058,9 +3131,14 @@
             {/if}
             {#if o.kind==='Table' && o.tableRows}<div class="table-preview"><TableEditor rows={o.tableRows} selected={editing && active?.id===o.id} update={rows=>{o.tableRows=rows;change();}}/></div>{/if}
             {#if o.kind==='Note'}
-              {#if inline===o.id}
+              {#if o.markdown && inline===o.id}
+                <textarea class="body markdown-editor" aria-label="Edit Markdown" value={o.body}
+                  onselect={e=>remember(o,e.currentTarget)} oninput={e=>updateText(o,e.currentTarget)} onblur={()=>{inline='';finishMarkdown(o);}}></textarea>
+              {:else if o.markdown}
+                <div class="body markdown-preview" style:font-size={o.size+'px'} use:markdownLinks>{@html renderMarkdown(o.body)}</div>
+              {:else if inline===o.id}
                 <div class="body rich-editor" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Edit note" tabindex="0"
-                  use:richNote={{parts:textParts(o),select:(start,end)=>{range={id:o.id,start,end};},edit:(value,start)=>{editBody(o,value,start);change();}}}
+                  use:richNote={{parts:textParts(o),select:(start,end)=>{range={id:o.id,start,end};},edit:(value,start)=>{editBody(o,value,start);if(!o.styles?.length && !o.textLinks?.length && looksLikeMarkdown(value)){o.markdown=true;void tick().then(()=>viewport.querySelector<HTMLTextAreaElement>('.markdown-editor')?.focus());}change();}}}
                   use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}} onblur={()=>inline=''}></div>
               {:else}
                 <div class="body" use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}}>{#each textParts(o) as part}<span style={part.css}>{#if part.to}<button class="inline-link" title={labelFor(part.to)} onclick={()=>follow(part.to!)}>{part.text}</button>{:else}{part.text}{/if}</span>{/each}</div>
@@ -3177,7 +3255,7 @@
       <details class="object-departments"><summary>Tags</summary>{@render objectTagFields()}</details>
       {#if active.kind==='Note'}<label>Text<textarea value={active.body}
         onbeforeinput={e=>beforeStart=e.currentTarget.selectionStart}
-        onselect={e=>active && remember(active,e.currentTarget)} oninput={e=>active && updateText(active,e.currentTarget)}></textarea></label>
+        onselect={e=>active && remember(active,e.currentTarget)} oninput={e=>active && updateText(active,e.currentTarget)} onblur={()=>{if(active?.markdown)finishMarkdown(active);}}></textarea></label>
         <div class="note-format" role="group" aria-label="Selected text formatting">
           {#each noteStyles as style}<button title={style} aria-label={style} aria-pressed={!!range && active.styles?.some(s=>s.style===style && s.start<=range!.start && s.end>=range!.end) || false}
             disabled={range?.id!==active.id || range.start===range.end} onmousedown={e=>e.preventDefault()} onclick={()=>formatNote(style)}>{#if style==='bold'}<b>B</b>{:else if style==='italic'}<i>I</i>{:else}<u>U</u>{/if}</button>{/each}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {renderMarkdown} from './markdown';
   import {connectionPath,portPosition} from "./connections";
   import TablePreview from './TablePreview.svelte';
   import DrawingStroke from "./DrawingStroke.svelte";
@@ -111,7 +112,8 @@
               {#if cover}<img class="page-link-image" src={cover} alt=""/>{/if}
               {#if tagEntries.length && (o.drawing || o.kind==='Image' && o.showTitle===false)}<span class="page-tags floating-tags" aria-label={tagEntries.map(tag=>tag.name).join(', ')}>{#each tagEntries as tag}<i style:background={tag.color}></i>{/each}</span>{/if}
               {#if o.kind==='Table' && o.tableRows}<div class="table-preview"><TablePreview rows={o.tableRows}/></div>{/if}
-              {#if o.kind==='Note'}<div class="pdf-text" use:fitNote={{active:!!o.autoFit,size:o.size}} style:font-size={o.size+'px'}>{#each textParts(o) as part}<span style={part.css}>{#if part.to && sheetFor(part.to)}<a href={sheetFor(part.to)}>{part.text}</a>{:else}{part.text}{/if}</span>{/each}</div>
+              {#if o.kind==='Note' && o.markdown}<div class="markdown-preview" style:font-size={o.size+'px'}>{@html renderMarkdown(o.body)}</div>
+              {:else if o.kind==='Note'}<div class="pdf-text" use:fitNote={{active:!!o.autoFit,size:o.size}} style:font-size={o.size+'px'}>{#each textParts(o) as part}<span style={part.css}>{#if part.to && sheetFor(part.to)}<a href={sheetFor(part.to)}>{part.text}</a>{:else}{part.text}{/if}</span>{/each}</div>
               {:else if o.url}<small>{o.url}</small><small>{o.body}</small>
               {:else if o.kind==='Attachment'}<small>{o.attachment?.folder?'Folder':'File'} · {o.attachment?.path.split(/[\\/]/).at(-1)}</small>
               {:else if o.kind==='Image' && !src}<small>Image unavailable</small>{/if}

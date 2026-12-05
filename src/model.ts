@@ -107,6 +107,8 @@ function validImageCrop(crop:ImageCrop){
 }
 
 export interface Item {
+  markdown?:boolean;
+  markdownBaseline?:string;
   tableRows?:string[][];
   threads?:CommentThread[];
   styles?: {start:number;end:number;style:NoteStyle}[];
