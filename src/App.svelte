@@ -825,10 +825,18 @@
   }
   let fileDialog:HTMLDialogElement, incoming=$state<string[]>([]), copying=$state(false), importError=$state(''), playing=$state('');
   let dropAt={x:0,y:0};
+  const isTextFile=(name:string)=>/\.(md|txt)$/i.test(name);
+  function linkedTextKey(id:string){return projectViewKey(true)+':text-file:'+id;}
+  function localTextSource(note:Item):Attachment|undefined{
+    if(note.attachment)return note.attachment;
+    if(!onlineProject || !note.markdown || note.markdownBaseline===undefined)return;
+    const file=localStorage.getItem(linkedTextKey(note.id));
+    if(file)return {path:file,local:false,folder:false};
+  }
   function offerFiles(paths:string[],x:number,y:number){
     if(!editing){status=readHint;return;}
     if(!paths.length || document.querySelector('dialog[open]'))return;
-    if(onlineProject){
+    if(onlineProject && !paths.some(isTextFile)){
       void importOnlineFiles(onlineProject.repo,paths,x,y);
       return;
     }
@@ -837,7 +845,7 @@
   async function confirmOnlineFile(name:string,bytes:number){
     return bytes<=5*1024*1024 || await confirm(name+' ('+(bytes/(1024*1024)).toFixed(1)+' MiB) will be shared at its original size. Add this file?');
   }
-  async function importOnlineFiles(repo:string,paths:string[],x:number,y:number){
+  async function importOnlineFiles(repo:string,paths:string[],x:number,y:number,copyText=true){
     const owner=project,sourcePage=current;
     const stillEditing=()=>project===owner && current===sourcePage && editing && onlineProject?.repo===repo;
     let failure='';
@@ -849,11 +857,12 @@
         if(!await confirmOnlineFile(name,bytes))continue;
         if(!stillEditing())return;
         const left=x+index*18,top=y+index*18;
-        if(/\.md$/i.test(name)){
+        if(isTextFile(name)){
           const body=await invoke<string>('read_markdown',{project:'',attachment:{path:file,local:false,folder:false}});
-          const attachment=await invoke<Attachment>('stage_markdown',{repo,name,body});
+          const attachment=copyText?await invoke<Attachment>('stage_markdown',{repo,name,body}):undefined;
           if(!stillEditing())return;
-          add('Note',{name,attachment,body,markdown:true,markdownBaseline:body,x:left,y:top});
+          const note=add('Note',{name,attachment,body,markdown:true,markdownBaseline:body,x:left,y:top});
+          if(note && !copyText)localStorage.setItem(linkedTextKey(note.id),file);
         }else if(/\.(png|jpg|jpeg|gif|webp)$/i.test(name)){
           await importEmbeddedImages([{name,read:()=>invoke<string>('read_embedded_image',{path:file})}],left,top,false);
         }else{
@@ -870,10 +879,16 @@
   async function attach(local:boolean){
     if(copying)return;copying=true;
     try{
+      if(onlineProject){
+        const files=[...incoming],repo=onlineProject.repo;
+        fileDialog.close();
+        await importOnlineFiles(repo,files,dropAt.x,dropAt.y,local);
+        return;
+      }
       if(local && !path){await saveFile();if(!path){importError='Save the project to choose where its assets will live.';return;}}
       const items=await invoke<{name:string;image:boolean;attachment:Attachment}[]>('import_attachments',{project:path,paths:[...incoming],local});
       for(const [i,v] of items.entries()){
-        if(!v.attachment.folder && /\.md$/i.test(v.name)){
+        if(!v.attachment.folder && isTextFile(v.name)){
           const body=await invoke<string>('read_markdown',{project:path,attachment:v.attachment});
           add('Note',{name:v.name,attachment:v.attachment,body,markdown:true,markdownBaseline:body,x:dropAt.x+i*22,y:dropAt.y+i*22});
           continue;
@@ -2036,9 +2051,10 @@
     }
     if(o.markdown && editing){
       const page=board;
-      if(o.attachment && !o.attachment.shared && o.markdownBaseline===o.body){
+      const source=localTextSource(o);
+      if(source && !source.shared && o.markdownBaseline===o.body){
         try{
-          const body=await invoke<string>('read_markdown',{project:path,attachment:o.attachment});
+          const body=await invoke<string>('read_markdown',{project:path,attachment:source});
           if(board!==page || !editing)return;
           if(o.body!==body){o.body=body;o.markdownBaseline=body;change();}
         }catch(error){status=String(error);}
@@ -2413,15 +2429,18 @@
   function syncMarkdown(note:Item,location:string,remote:OnlineProject|undefined):Promise<void>{
     const pending=markdownWrites.get(note);
     if(pending)return pending.then(()=>syncMarkdown(note,location,remote));
-    const attachment=note.attachment,body=note.body;
-    if(!note.markdown || !attachment || note.markdownBaseline===undefined || note.markdownBaseline===body)return Promise.resolve();
+    const original=note.attachment,body=note.body;
+    if(!note.markdown || note.markdownBaseline===undefined || note.markdownBaseline===body)return Promise.resolve();
+    const attachment=localTextSource(note);
+    if(!attachment)return Promise.resolve();
     const owner=project;
-    const write=remote
+    const write=remote && attachment.shared
       ? invoke<Attachment>('stage_markdown',{repo:remote.repo,name:attachment.path,body})
       : invoke<Attachment>('save_markdown',{project:location,attachment,previous:note.markdownBaseline,body});
     const result=write.then(updated=>{
-      if(project!==owner || note.attachment!==attachment)return;
-      note.attachment=updated;note.markdownBaseline=body;change();
+      if(project!==owner || note.attachment!==original)return;
+      if(original)note.attachment=updated;
+      note.markdownBaseline=body;change();
     }).finally(()=>markdownWrites.delete(note));
     markdownWrites.set(note,result);
     return result;
@@ -2438,7 +2457,7 @@
       const location=isTauri() && !remote?(path || await save({defaultPath:project.name+'.tkv',filters:fileFilters})):'';
       if(isTauri() && !remote && !location)return;
       for(const page of project.pages)for(const note of page.items){
-        if(note.markdown && note.attachment)await syncMarkdown(note,location??'',remote);
+        if(note.markdown && note.markdownBaseline!==undefined)await syncMarkdown(note,location??'',remote);
       }
       const snapshot=snapshotForSave(!!remote);
       const raw=snapshot.raw;
@@ -3425,12 +3444,15 @@
   {/if}
   <dialog bind:this={fileDialog} oncancel={e=>{if(copying)e.preventDefault();}}>
     <h2>Add to canvas</h2><p>{incoming.length===1?incoming[0]:incoming.length+' items selected'}</p>
-    <p>Copy files and folders beside the project, or keep a link to their original location.</p>
+    {#if onlineProject}
+      <p>Link text files to their originals on this device, or copy them to the repository. The note text is shared with the project either way.</p>
+      {#if incoming.some(file=>!isTextFile(file))}<p>Other selected files will be copied to the repository.</p>{/if}
+    {:else}<p>Copy files and folders beside the project, or keep a link to their original location.</p>{/if}
     {#if importError}<p role="alert">{importError}</p>{/if}
     <div class="dialog-actions">
       <button disabled={copying} onclick={()=>fileDialog.close()}>Cancel</button>
       <button disabled={copying} onclick={()=>attach(false)}>Link original</button>
-      <button disabled={copying} onclick={()=>attach(true)}>{copying?'Adding…':'Copy to project'}</button>
+      <button disabled={copying} onclick={()=>attach(true)}>{copying?'Adding…':onlineProject?'Copy to repository':'Copy to project'}</button>
     </div>
   </dialog>
   <dialog bind:this={unsavedDialog} aria-labelledby="unsaved-dialog-title" oncancel={event=>{event.preventDefault();finishUnsaved('cancel');}}>

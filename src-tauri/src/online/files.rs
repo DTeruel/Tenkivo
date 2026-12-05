@@ -223,7 +223,8 @@ pub async fn stage_online_attachment(
 #[tauri::command]
 pub fn stage_markdown(state:State<'_,Online>,repo:String,name:String,body:String)->Result<Attachment,String>{
     validate_name(&name)?;
-    if !name.to_ascii_lowercase().ends_with(".md"){return Err("Expected Markdown file".into());}
+    let lower=name.to_ascii_lowercase();
+    if !lower.ends_with(".md") && !lower.ends_with(".txt"){return Err("Expected Markdown or text file".into());}
     stage_bytes(&state,&repo,name,body.as_bytes())
 }
 

@@ -276,8 +276,8 @@ pub fn clipboard_attachment_path(project: String, attachment: Attachment) -> Res
 
 fn markdown_path(project: &str, attachment: &Attachment) -> Result<PathBuf, String> {
     let path=resolve(project,attachment)?;
-    if attachment.folder || !path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("md")) {
-        return Err("Choose a Markdown file.".into());
+    if attachment.folder || !path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("md") || s.eq_ignore_ascii_case("txt")) {
+        return Err("Choose a Markdown or text file.".into());
     }
     Ok(path)
 }
@@ -295,7 +295,8 @@ pub fn save_markdown(project:String,mut attachment:Attachment,previous:String,bo
     if current==body{return Ok(attachment);}
     if current!=previous{return Err(format!("{} changed on disk. Relink it before saving.",path.display()));}
     let parent=path.parent().ok_or("Missing Markdown folder")?;
-    let mut tmp=tempfile::Builder::new().suffix(".md").tempfile_in(parent).map_err(|e|e.to_string())?;
+    let suffix=if path.extension().is_some_and(|s|s.eq_ignore_ascii_case("txt")) {".txt"} else {".md"};
+    let mut tmp=tempfile::Builder::new().suffix(suffix).tempfile_in(parent).map_err(|e|e.to_string())?;
     tmp.write_all(body.as_bytes()).map_err(|e|e.to_string())?;
     if attachment.local{
         let root=super::project_file(&project)?.with_extension("assets");
