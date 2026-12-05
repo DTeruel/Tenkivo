@@ -1371,16 +1371,29 @@
     reposition(source,to,to?placement(e):'root');
   }
   function reposition(source:Page|undefined,to:Page|undefined,where:Placement){
-    if(!editing || !source || source===to)return;
+    if(!editing || busy || download || !source)return;
+    const selection=new Set(selectedPages.includes(source.id)?selectedPages:[source.id]);
+    const subtree=new Set<string>(),roots:Page[]=[];
+    for(const {p} of treeRows(project.pages)){
+      if(p.parentId && subtree.has(p.parentId))subtree.add(p.id);
+      else if(selection.has(p.id)){roots.push(p);subtree.add(p.id);}
+    }
+    if(to && subtree.has(to.id))return;
     const parent=where==='inside'?to?.id:to?.parentId;
-    for(let id=parent;id;id=project.pages.find(p=>p.id===id)?.parentId)if(id===source.id)return;
-    const ordered=project.pages.filter(p=>p.id!==source.id);
+    const rootIds=new Set(roots.map(p=>p.id));
+    const ordered=project.pages.filter(p=>!rootIds.has(p.id));
     const at=to && where!=='inside'?ordered.findIndex(p=>p.id===to.id)+(where==='after'?1:0):ordered.length;
-    source.parentId=parent;ordered.splice(at,0,source);project.pages=ordered;change();
+    ordered.splice(at,0,...roots);
+    if(roots.every(p=>p.parentId===parent) && ordered.every((p,i)=>p===project.pages[i]))return;
+    commit();
+    for(const p of roots)p.parentId=parent;
+    project.pages=ordered;selectedPages=[...selection];pageAnchor=source.id;
+    if(where==='inside' && parent && collapsedBranches.has(parent))toggleBranch(parent);
+    change();
   }
   let pagePointer:{id:string;x:number;y:number;pointer:number}|undefined, suppressPageClick=false;
   function pageDown(e:PointerEvent,p:Page){
-    if(isTauri() && editing && e.button===0 && !e.shiftKey && !e.ctrlKey && !e.metaKey){suppressPageClick=false;pagePointer={id:p.id,x:e.clientX,y:e.clientY,pointer:e.pointerId};}
+    if(isTauri() && editing && e.button===0){suppressPageClick=false;pagePointer={id:p.id,x:e.clientX,y:e.clientY,pointer:e.pointerId};}
   }
   function pagePointerMove(e:PointerEvent,finish=false){
     if(!pagePointer || pagePointer.pointer!==e.pointerId)return;
