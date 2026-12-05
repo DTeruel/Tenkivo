@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import {connectionPath,portPosition,portSides} from './connections';
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
+  import {draftsFor,writeDraft,removeDraft,type RecoveryDraft} from './recovery';
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
   import TableEditor from './TableEditor.svelte';
@@ -354,7 +355,7 @@
   }
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
-  function resetViews(){folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
+  function resetViews(){clearTimeout(recoveryTimer);recoveryTimer=undefined;recoverySession=crypto.randomUUID();recoverable=[];folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
   function projectViewKey(normalizePath=false){
     const localPath=normalizePath && /^[a-z]:[\\/]|^\\\\/i.test(path)
       ? path.replace(/\\/g,'/').toLowerCase()
@@ -1752,7 +1753,51 @@
     try{await invoke('open_pdf_location',{destination:exportedPdf,folder});}
     catch(error){status=String(error);}
   }
-  function change(){dirty=true;status='';pending=true;queueMicrotask(()=>{if(!gesture && !drag)commit();});}
+  let recoverySession:string=crypto.randomUUID();
+  let recoveryTimer:ReturnType<typeof setTimeout>|undefined;
+  let recoveryDialog:HTMLDialogElement;
+  let recoverable=$state.raw<RecoveryDraft[]>([]);
+  function reportRecoveryError(error:unknown){
+    recordError('Local recovery',error);
+    status='Local recovery failed. Save your project manually.';
+  }
+  function queueRecovery(){
+    if(androidViewer || welcome || download || recoveryTimer!==undefined)return;
+    const generation=projectGeneration;
+    recoveryTimer=setTimeout(()=>{
+      recoveryTimer=undefined;
+      if(generation!==projectGeneration || !dirty || welcome || download)return;
+      try{
+        const draft={projectKey:projectViewKey(true),session:recoverySession,updated:Date.now(),
+          page:current,sha:onlineProject?.sha,document:JSON.stringify(project)};
+        void writeDraft(draft).catch(reportRecoveryError);
+      }catch(error){reportRecoveryError(error);}
+    },750);
+  }
+  async function checkRecovery(manual=false){
+    if(androidViewer)return;
+    const generation=projectGeneration,key=projectViewKey(true);
+    try{
+      const drafts=await draftsFor(key);
+      if(generation!==projectGeneration || welcome)return;
+      recoverable=drafts;
+      if((manual || drafts.length) && !recoveryDialog.open)recoveryDialog.showModal();
+    }catch(error){reportRecoveryError(error);}
+  }
+  async function recover(draft:RecoveryDraft){
+    if(dirty || !canSaveProject || draft.projectKey!==projectViewKey(true))return;
+    try{
+      const recovered:unknown=JSON.parse(draft.document);
+      if(!validProject(recovered))throw Error('Invalid recovery draft.');
+      if(onlineProject)checkOnlineAttachments(recovered);
+      project=recovered;
+      if(onlineProject && draft.sha)onlineProject={...onlineProject,sha:draft.sha};
+      resetViews();recoverySession=draft.session;
+      await navigate(project.pages.find(p=>p.id===draft.page)??project.pages[0]);
+      resetEdits(false);recoveryDialog.close();status='Draft restored. Review your changes before saving.';
+    }catch(error){reportRecoveryError(error);}
+  }
+  function change(){dirty=true;queueRecovery();status='';pending=true;queueMicrotask(()=>{if(!gesture && !drag)commit();});}
   function restoreEdit(direction:number){
     if(!editing || busy || copying)return;
     commit();const next=revision+direction,entry=revisions[next];if(!entry)return;
@@ -1769,7 +1814,7 @@
     history=history.filter(v=>project.pages.some(p=>p.id===v.page));cursor=history.map(v=>v.page).lastIndexOf(current);
     if(cursor<0){history.push(view());cursor=history.length-1;}trimHistory();
     if(current!==oldPage)fit();
-    dirty=entry!==savedRevision || JSON.stringify(pageHistory)!==JSON.stringify(savedRevision?.doc.pageHistory);status=direction<0?'Undone':'Redone';
+    dirty=entry!==savedRevision || JSON.stringify(pageHistory)!==JSON.stringify(savedRevision?.doc.pageHistory);status=direction<0?'Undone':'Redone';if(dirty)queueRecovery();else void removeDraft(projectViewKey(true),recoverySession).catch(reportRecoveryError);
   }
   const readHint='Read mode is on. Press E to enable editing.';
   function toggleEdit() { openingEditPending=false;stopDrawing();wire=undefined;selectedConnection='';if(!editing){requestEditing();return;} frameOnly='';editing=false;editorId=''; if(status===readHint)status='';inline='';gesture=undefined;liveBox=undefined;drag=undefined; }
@@ -2290,6 +2335,8 @@
       await saveFile();
       return !dirty;
     }
+    clearTimeout(recoveryTimer);recoveryTimer=undefined;
+    await removeDraft(projectViewKey(true),recoverySession).catch(reportRecoveryError);
     return true;
   }
   async function closeProject(){
@@ -2388,7 +2435,7 @@
       // History and trash retain their own metadata even when they share a canvas body.
       if(job.archive)job.archive();
       checkOnlineAttachments(project);
-      download=undefined;resetEdits(true);applyProjectOpeningMode();
+      download=undefined;resetEdits(true);applyProjectOpeningMode();void checkRecovery();
     }catch(error){
       if(download!==job)return;
       download={...job,error:String(error)};recordError('Download project canvases',error);
@@ -2413,6 +2460,7 @@
     openNextProjectInReadMode=false;
     applyProjectOpeningMode();
     await openingStage(100,'Project ready');
+    if(!progressive)void checkRecovery();
     return true;
   }
   async function openFile(){
@@ -2462,6 +2510,7 @@
     try{
       const remote=onlineProject;
       if(remote && (!account || !remote.writable)){status='Sign in to GitHub with write access to save this project.';return;}
+      const recoveryKey=projectViewKey(true);
       const location=isTauri() && !remote?(path || await save({defaultPath:project.name+'.tkv',filters:fileFilters})):'';
       if(isTauri() && !remote && !location)return;
       for(const page of project.pages)for(const note of page.items){
@@ -2475,6 +2524,7 @@
       }else if(location){await invoke('save_project',{path:location,document:raw});path=location;rememberProject(location);saveProjectView();}
       else{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([raw]));a.href=url;a.download=project.name+'.tkv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
       acceptSaved(snapshot);
+      if(!dirty)void removeDraft(recoveryKey,recoverySession).catch(reportRecoveryError);else queueRecovery();
       status=remote?'Project saved to GitHub':'Project saved';
     }catch(e){
       recordError('Project file',e);status=String(e);
@@ -2966,6 +3016,7 @@
         {#if isTauri()}<button disabled={busy || restoringAccount} onclick={()=>{fileMenu.open=false;showOnline('open');}}>Open Online Project…</button>{/if}
         <hr/>
         <button disabled={!canSaveProject} onclick={()=>{fileMenu.open=false;void saveFile();}}>Save</button>
+        <button disabled={busy || !!download} onclick={()=>{fileMenu.open=false;void checkRecovery(true);}}>Local recovery…</button>
         {#if onlineProject}
           <button disabled={busy} onclick={()=>{fileMenu.open=false;void saveAsLocal();}}>Save as Local…</button>
         {:else if isTauri()}
@@ -3462,6 +3513,19 @@
       <button disabled={copying} onclick={()=>attach(false)}>Link original</button>
       <button disabled={copying} onclick={()=>attach(true)}>{copying?'Adding…':onlineProject?'Copy to repository':'Copy to project'}</button>
     </div>
+  </dialog>
+  <dialog bind:this={recoveryDialog} aria-label="Local recovery">
+    <h2>Local recovery</h2>
+    {#if recoverable.length}
+      <p>These drafts are stored on this device. Restore one to review it before saving.</p>
+      {#each recoverable as draft}
+        <p>{new Date(draft.updated).toLocaleString()}
+          <button disabled={dirty || !canSaveProject} onclick={()=>recover(draft)}>Restore draft</button>
+        </p>
+      {/each}
+      {#if dirty}<p>Save your current changes before restoring a draft.</p>{/if}
+    {:else}<p>No local recovery drafts for this project.</p>{/if}
+    <button onclick={()=>recoveryDialog.close()}>Close</button>
   </dialog>
   <dialog bind:this={unsavedDialog} aria-labelledby="unsaved-dialog-title" oncancel={event=>{event.preventDefault();finishUnsaved('cancel');}}>
     <h2 id="unsaved-dialog-title">Save changes before {unsavedLabels[unsavedAction].action}?</h2>
