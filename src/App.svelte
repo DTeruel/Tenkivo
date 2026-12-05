@@ -345,6 +345,7 @@
   let historyMenu=$state<HTMLDetailsElement>(null!), fileMenu=$state<HTMLDetailsElement>(null!);
   let githubMenu=$state<HTMLDetailsElement>();
   let pageParent:string|undefined;
+  let createAsFolder=$state(false);
   function normalizeLimit(n:number){return Number.isFinite(n)?Math.max(1,Math.min(100,Math.round(n))):10;}
   function trimHistory(){
     if(history.length<=historyLimit)return;
@@ -1312,7 +1313,11 @@
     if(target.id===current){stopDrawing();ids=[];inline='';selectedConnection='';folderCanvas='';}
     change();
   }
-  function newPage(parent?:Page){pageParent=parent?.id;ask('New page');}
+  function newPage(parent?:Page){
+    pageParent=parent?.id;
+    createAsFolder=false;
+    ask('New page');
+  }
   function togglePageTag(p:Page,id:string,on:boolean){
     const tags=pageTags.get(p.id)??[];
     p.departments=on?[...new Set([...tags,id])]:tags.filter(d=>d!==id);change();
@@ -2320,7 +2325,10 @@
       return;
     }
     if(!name.trim())return;
-    const p=page(name.trim());p.parentId=pageParent;project.pages.push(p);await navigate(p);
+    const p=page(name.trim());
+    p.parentId=pageParent;
+    if(createAsFolder)p.folder=true;
+    project.pages.push(p);await navigate(p);
     change();dialog.close();
   }
   type StoredPage=Page & {canvasFile:string};
@@ -3805,7 +3813,11 @@
   {:else if dialogType==='Delete page' && pendingPage}<p>Move “{pendingPage.name}” to the trash? Its child pages will move up one level.</p><div class="dialog-actions"><button onclick={()=>dialog.close()}>Cancel</button><button onclick={deletePage}>Move to trash</button></div>
   {:else if dialogType==='Keyboard shortcuts'}
     <KeyboardShortcuts/>
-  {:else}<form onsubmit={e=>{e.preventDefault();void named();}}><label>Name<input required bind:value={name}/></label><div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!name.trim()}>Create</button></div></form>{/if}</dialog>
+  {:else}<form onsubmit={e=>{e.preventDefault();void named();}}>
+    <label>Name<input required bind:value={name}/></label>
+    {#if dialogType==='New page'}<label class="check"><input type="checkbox" bind:checked={createAsFolder}/> Create as folder</label>{/if}
+    <div class="dialog-actions"><button type="button" onclick={()=>dialog.close()}>Cancel</button><button disabled={!name.trim()}>Create</button></div>
+  </form>{/if}</dialog>
   <input hidden bind:this={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={e=>{void importImages([...(e.currentTarget.files??[])],insertAt?.x,insertAt?.y);e.currentTarget.value='';}}/>
   <input hidden bind:this={pageImageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onchange={event=>{
     const file=event.currentTarget.files?.[0], page=pageImageTarget;
