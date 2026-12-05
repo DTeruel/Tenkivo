@@ -1,2 +1,4 @@
 src-tauri/Cargo.lock text eol=lf
 src-tauri/Cargo.toml text eol=lf
+.gitattributes text eol=lf
+package.json text eol=lf
