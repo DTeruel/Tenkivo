@@ -1804,12 +1804,18 @@
   }
   function commit(){
     if(!pending)return;
+    queueRecovery();
     pending=false;
     const field=document.activeElement;
     const textField=field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type==='text')?field:null;
     const merge=textField && textField===typingField && performance.now()-lastTyped<750 &&
       revision>0 && revision===revisions.length-1 && revisions[revision]!==savedRevision;
-    if(editor){
+    const previous=revisions[revision].doc;
+    const transformed=transformPage===current && previous.pages.find(p=>p.id===current);
+    if(editor && transformed){
+      changedBy.set(current,{...editor});
+      if(onlineProject && editing)modifiedPage=current;
+    }else if(editor){
       const previous=revisions[revision].doc;
       const oldPages=new Map([...previous.pages,...previous.trash??[]].map(p=>[p.id,p]));
       for(const p of [...project.pages,...project.trash??[]]){
@@ -1821,7 +1827,8 @@
       }
     }
     const {pageHistory:_,...editable}=project;
-    const entry={doc:$state.snapshot(editable),page:current};
+    const entry={doc:transformed?{...previous,pageHistory:undefined,pages:previous.pages.map(p=>
+      p===transformed?$state.snapshot(board):p)}:$state.snapshot(editable),page:current};
     if(merge)revisions[revision]=entry;
     else{revisions.splice(revision+1);revisions.push(entry);if(revisions.length>101)revisions.shift();revision=revisions.length-1;}
     revisionCount=revisions.length;typingField=textField;lastTyped=performance.now();
@@ -1848,6 +1855,7 @@
     recoveryTimer=setTimeout(()=>{
       recoveryTimer=undefined;
       if(generation!==projectGeneration || !dirty || welcome || download)return;
+      if(drag || gesture){queueRecovery();return;}
       try{
         const draft={projectKey:projectViewKey(true),session:recoverySession,updated:Date.now(),
           page:current,sha:onlineProject?.sha,document:JSON.stringify(project)};
@@ -1878,7 +1886,16 @@
       resetEdits(false);recoveryDialog.close();status='Draft restored. Review your changes before saving.';
     }catch(error){reportRecoveryError(error);}
   }
-  function change(){dirty=true;queueRecovery();status='';pending=true;queueMicrotask(()=>{if(!gesture && !drag)commit();});}
+  let transformPage='';
+  function transformChanged(){
+    if(!pending)transformPage=current;
+    dirty=true;status='';pending=true;
+  }
+  function change(){
+    transformPage='';
+    dirty=true;status='';pending=true;
+    if(!gesture && !drag)queueMicrotask(()=>{if(!gesture && !drag)commit();});
+  }
   function restoreEdit(direction:number){
     if(!editing || busy || copying)return;
     commit();const next=revision+direction,entry=revisions[next];if(!entry)return;
@@ -2076,7 +2093,7 @@
     }
     guides=lines;
     for(const v of drag.objects){v.o.x=v.x+offset.x;v.o.y=v.y+offset.y;}
-    change();
+    transformChanged();
   }
   function down(e:PointerEvent) {
     if(e.button>1 || (e.button===0 && (e.target as HTMLElement).closest('a,input,textarea,[contenteditable],button,audio,video,.drawing-toolbar')))return;
@@ -2128,7 +2145,7 @@
       if(handle==='rotate' && e.ctrlKey)next.rotation=snap(next.rotation??0,snapping.rotate)%360;
       liveBox=next;
       for(const child of children)Object.assign(child.o,mapChild(child.box,box,next));
-      change();return;
+      transformChanged();return;
     }
     if(!drag) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
