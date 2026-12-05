@@ -987,11 +987,42 @@
     }catch(err){status='Could not open '+o.name+'. '+String(err);}
   }
   async function revealAttachment(o:Item){
-    if(!o.attachment)return;
-    try{await invoke('reveal_attachment',{project:path,attachment:await materializeAttachment(o.attachment,onlineProject?.repo)});}
+    const source=localTextSource(o);
+    if(!source)return;
+    try{await invoke('reveal_attachment',{project:path,attachment:await materializeAttachment(source,onlineProject?.repo)});}
     catch(error){status='Could not show the attachment in its folder. '+String(error);}
   }
   let copyingItem=$state('');
+  async function changeNoteFile(note:Item,detach:boolean){
+    if(note.kind!=='Note' || !editing || copyingItem || busy)return;
+    const owner=project,page=board,repo=onlineProject?.repo;
+    const ready=()=>project===owner && editing && owner.pages.includes(page) && page.items.includes(note);
+    copyingItem=note.id;
+    try{
+      if(detach){
+        // A write already started on blur may finish after this click.
+        await markdownWrites.get(note)?.catch(()=>{});
+        if(!ready() || !localTextSource(note))return;
+        delete note.attachment;
+        delete note.markdownBaseline;
+        change();status='File detached. The text is kept in this note.';
+        return;
+      }
+      if(!repo && !path){await saveFile();if(!path || !ready())return;}
+      const body=note.body;
+      const markdown=!!note.markdown && !/\.txt$/i.test(note.name) || /\.md$/i.test(note.name);
+      const suffix=markdown?'.md':'.txt';
+      const stem=note.name.replace(/\.(md|txt)$/i,'').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().slice(0,100) || 'Note';
+      const name=(/^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\.|$)/i.test(stem)?'_':'')+stem+suffix;
+      const attachment=repo
+        ? await invoke<Attachment>('stage_markdown',{repo,name,body})
+        : await invoke<Attachment>('create_note_file',{project:path,markdown,body});
+      if(!ready())return;
+      note.attachment=attachment;note.markdownBaseline=body;
+      change();status=repo?'Project file ready. Save to upload it to GitHub.':'Project file created.';
+    }catch(error){status='Could not change the note file. '+String(error);recordError('Note file',error);}
+    finally{copyingItem='';}
+  }
   async function copyToProject(o:Item){
     const original=o.attachment, owner=project, page=board;
     if(!editing || copyingItem || !original || original.local)return;
@@ -1008,21 +1039,21 @@
     finally{copyingItem='';}
   }
   async function relink(o:Item){
-    const previous=o.attachment,owner=project,sourcePage=board,repo=onlineProject?.repo;
+    const previous=localTextSource(o),stored=o.attachment,owner=project,sourcePage=board,repo=onlineProject?.repo;
     if(!previous)return;
     try{
       const file=await open({directory:previous.folder});
       if(!file)return;
-      const markdown=o.markdown?await invoke<string>('read_markdown',{project:'',attachment:{path:file,local:false,folder:false}}):undefined;
+      const markdown=o.kind==='Note'?await invoke<string>('read_markdown',{project:'',attachment:{path:file,local:false,folder:false}}):undefined;
       let replacement:Attachment;
       if(previous.shared && repo){
         const bytes=await invoke<number>('online_attachment_size',{path:file});
         if(!await confirmOnlineFile(file.split(/[\\/]/).at(-1)??'File',bytes))return;
         replacement=await invoke<Attachment>('stage_online_attachment',{repo,path:file});
       }else replacement={...previous,path:file,local:false};
-      if(project!==owner || !editing || !owner.pages.includes(sourcePage) || !sourcePage.items.includes(o) || o.attachment!==previous)return;
-      o.attachment=replacement;
-      if(markdown!==undefined){o.body=markdown;o.markdownBaseline=markdown;}
+      if(project!==owner || !editing || !owner.pages.includes(sourcePage) || !sourcePage.items.includes(o) || o.attachment!==stored)return;
+      if(!stored && repo)localStorage.setItem(linkedTextKey(o.id),file);else o.attachment=replacement;
+      if(markdown!==undefined){editBody(o,markdown);o.markdownBaseline=markdown;}
       change();
     }catch(error){status='Could not replace the attachment. '+String(error);}
   }
@@ -2150,17 +2181,17 @@
       cropEdit={item:o,area:o.imageCrop?{...o.imageCrop}:{x:0,y:0,width:1,height:1}};
       return;
     }
-    if(o.markdown && editing){
+    if(o.kind==='Note' && editing && (o.markdown || o.attachment)){
       const page=board;
       const source=localTextSource(o);
       if(source && !source.shared && o.markdownBaseline===o.body){
         try{
           const body=await invoke<string>('read_markdown',{project:path,attachment:source});
-          if(board!==page || !editing)return;
-          if(o.body!==body){o.body=body;o.markdownBaseline=body;change();}
+          if(board!==page || !editing || localTextSource(o)?.path!==source.path || o.markdownBaseline!==o.body)return;
+          if(o.body!==body){editBody(o,body);o.markdownBaseline=body;change();}
         }catch(error){status=String(error);}
       }
-      inline=o.id;await tick();viewport.querySelector<HTMLTextAreaElement>('.markdown-editor')?.focus();return;
+      inline=o.id;await tick();viewport.querySelector<HTMLElement>(o.markdown?'.markdown-editor':'[contenteditable]')?.focus();return;
     }
     if(!o.markdown && (o.attachment || o.url)){await openResource(o);return;}
     const to=objectLink(o);
@@ -2537,7 +2568,7 @@
     const pending=markdownWrites.get(note);
     if(pending)return pending.then(()=>syncMarkdown(note,location,remote));
     const original=note.attachment,body=note.body;
-    if(!note.markdown || note.markdownBaseline===undefined || note.markdownBaseline===body)return Promise.resolve();
+    if(note.kind!=='Note' || note.markdownBaseline===undefined || note.markdownBaseline===body)return Promise.resolve();
     const attachment=localTextSource(note);
     if(!attachment)return Promise.resolve();
     const owner=project;
@@ -2565,7 +2596,7 @@
       const location=isTauri() && !remote?(path || await save({defaultPath:project.name+'.tkv',filters:fileFilters})):'';
       if(isTauri() && !remote && !location)return;
       for(const page of project.pages)for(const note of page.items){
-        if(note.markdown && note.markdownBaseline!==undefined)await syncMarkdown(note,location??'',remote);
+        if(note.kind==='Note' && note.markdownBaseline!==undefined)await syncMarkdown(note,location??'',remote);
       }
       const snapshot=snapshotForSave(!!remote);
       const raw=snapshot.raw;
@@ -3293,7 +3324,7 @@
               {:else if inline===o.id}
                 <div class="body rich-editor" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Edit note" tabindex="0"
                   use:richNote={{parts:textParts(o),select:(start,end)=>{range={id:o.id,start,end};},edit:(value,start)=>{editBody(o,value,start);if(!o.styles?.length && !o.textLinks?.length && looksLikeMarkdown(value)){o.markdown=true;void tick().then(()=>viewport.querySelector<HTMLTextAreaElement>('.markdown-editor')?.focus());}change();}}}
-                  use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}} onblur={()=>inline=''}></div>
+                  use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}} onblur={()=>{inline='';finishMarkdown(o);}}></div>
               {:else}
                 <div class="body" use:fitText={{enabled:o.autoFit,size:o.size,text:o.body}}>{#each textParts(o) as part}<span style={part.css}>{#if part.to}<button class="inline-link" title={labelFor(part.to)} onclick={()=>follow(part.to!)}>{part.text}</button>{:else}{part.text}{/if}</span>{/each}</div>
               {/if}
@@ -3409,7 +3440,7 @@
       <details class="object-departments"><summary>Tags</summary>{@render objectTagFields()}</details>
       {#if active.kind==='Note'}<label>Text<textarea value={active.body}
         onbeforeinput={e=>beforeStart=e.currentTarget.selectionStart}
-        onselect={e=>active && remember(active,e.currentTarget)} oninput={e=>active && updateText(active,e.currentTarget)} onblur={()=>{if(active?.markdown)finishMarkdown(active);}}></textarea></label>
+        onselect={e=>active && remember(active,e.currentTarget)} oninput={e=>active && updateText(active,e.currentTarget)} onblur={()=>{if(active)finishMarkdown(active);}}></textarea></label>
         <div class="note-format" role="group" aria-label="Selected text formatting">
           {#each noteStyles as style}<button title={style} aria-label={style} aria-pressed={!!range && active.styles?.some(s=>s.style===style && s.start<=range!.start && s.end>=range!.end) || false}
             disabled={range?.id!==active.id || range.start===range.end} onmousedown={e=>e.preventDefault()} onclick={()=>formatNote(style)}>{#if style==='bold'}<b>B</b>{:else if style==='italic'}<i>I</i>{:else}<u>U</u>{/if}</button>{/each}
@@ -3420,10 +3451,15 @@
       <button onclick={()=>chooseLink()}>{objectLink(active)?'Edit object link':'Link object'}</button>
     </fieldset></section>
       {@render references()}{@render conversations(active)}
-      {#if active.attachment}<section class="inspector-section inspector-file"><h3>File</h3><p>{active.attachment.shared?'Shared file':active.attachment.local?'Project copy':'Linked original'}<br>{active.attachment.path}</p><div class="attachment-actions">
+      {@const fileSource=localTextSource(active)}
+      {#if fileSource}<section class="inspector-section inspector-file"><h3>File</h3><p>{fileSource.shared?'Shared file':fileSource.local?'Project copy':'Linked original'}<br>{fileSource.path}</p><div class="attachment-actions">
         <button disabled={!editing || copyingItem===active.id} onclick={()=>relink(active!)}>Relink…</button>
         <button onclick={()=>revealAttachment(active!)}>Open folder</button>
-        {#if !active.attachment.local}<button disabled={!editing || !!copyingItem} onclick={()=>copyToProject(active!)}>{copyingItem===active.id?'Copying…':'Copy to project'}</button>{/if}
+        {#if !fileSource.local}<button disabled={!editing || !!copyingItem} onclick={()=>active?.kind==='Note' && onlineProject?changeNoteFile(active,false):copyToProject(active!)}>{copyingItem===active.id?'Copying…':'Copy to project'}</button>{/if}
+        {#if active.kind==='Note'}<button disabled={!editing || !!copyingItem || busy} onclick={()=>changeNoteFile(active!,true)}>Detach file</button>{/if}
+      </div></section>
+      {:else if active.kind==='Note' && isTauri()}<section class="inspector-section inspector-file"><h3>File</h3><div class="attachment-actions">
+        <button disabled={!editing || !!copyingItem || busy} onclick={()=>changeNoteFile(active!,false)}>Create project file</button>
       </div></section>{/if}
     {:else if !folderIndex && picked.length>1}
       <h2>{picked.length} objects</h2><p>Move the selection or drag a handle to transform it.</p>

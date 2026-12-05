@@ -288,6 +288,18 @@ pub fn read_markdown(project:String,attachment:Attachment)->Result<String,String
 }
 
 #[tauri::command]
+pub fn create_note_file(project:String, markdown:bool, body:String)->Result<Attachment,String>{
+    use std::io::Write;
+    let root=super::project_file(&project)?.with_extension("assets");
+    fs::create_dir_all(&root).map_err(|e|e.to_string())?;
+    let mut draft=tempfile::Builder::new().suffix(if markdown {".md"} else {".txt"})
+        .tempfile_in(&root).map_err(|e|e.to_string())?;
+    draft.write_all(body.as_bytes()).map_err(|e|e.to_string())?;
+    let path=shared_copy(draft.path(),&root).map_err(|e|e.to_string())?;
+    Ok(Attachment{path,local:true,folder:false,shared:None})
+}
+
+#[tauri::command]
 pub fn save_markdown(project:String,mut attachment:Attachment,previous:String,body:String)->Result<Attachment,String>{
     use std::io::Write;
     let path=markdown_path(&project,&attachment)?;
@@ -313,6 +325,12 @@ fn markdown_sync_preserves_copies_and_external_edits() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("notes.md");
     let project = dir.path().join("project.tkv").to_string_lossy().into_owned();
+    for (markdown, suffix) in [(true, ".md"), (false, ".txt")] {
+        let body = "Línea uno\n[Link](https://example.com)";
+        let created = create_note_file(project.clone(), markdown, body.into()).unwrap();
+        assert!(created.local && created.path.ends_with(suffix));
+        assert_eq!(read_markdown(project.clone(), created).unwrap(), body);
+    }
     fs::write(&source, "# Original").unwrap();
     let import_note = |copy| import(&project, vec![source.to_string_lossy().into_owned()], copy)
         .unwrap().remove(0).attachment;

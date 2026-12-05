@@ -343,6 +343,7 @@ pub fn run() {
             attachments::attachment_image,
             attachments::read_markdown,
             attachments::save_markdown,
+            attachments::create_note_file,
             online::files::stage_markdown,
             attachments::read_embedded_image,
             attachments::attachment_media,
