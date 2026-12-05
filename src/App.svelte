@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import {connectionPath,portPosition,portSides} from './connections';
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
-  import {draftsFor,writeDraft,removeDraft,type RecoveryDraft} from './recovery';
+  import {draftsFor,type Changes,type Geometry,type RecoveryDraft} from './recovery';
   import {duplicatePages} from './pageClipboard';
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
@@ -392,7 +392,7 @@
   }
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
-  function resetViews(){clearTimeout(recoveryTimer);recoveryTimer=undefined;recoverySession=crypto.randomUUID();recoverable=[];folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
+  function resetViews(){fullRecovery=true;pendingGeometry=[];clearTimeout(recoveryTimer);recoveryTimer=undefined;recoverySession=crypto.randomUUID();recoverable=[];folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
   function projectViewKey(normalizePath=false){
     const localPath=normalizePath && /^[a-z]:[\\/]|^\\\\/i.test(path)
       ? path.replace(/\\/g,'/').toLowerCase()
@@ -1827,8 +1827,16 @@
       }
     }
     const {pageHistory:_,...editable}=project;
-    const entry={doc:transformed?{...previous,pageHistory:undefined,pages:previous.pages.map(p=>
-      p===transformed?$state.snapshot(board):p)}:$state.snapshot(editable),page:current};
+    const patches:Geometry[]=[];
+    const transformedPage=transformed && {...transformed,items:transformed.items.map((old,i)=>{
+      const o=board.items[i];
+      if(o.x===old.x && o.y===old.y && o.w===old.w && o.h===old.h && o.rotation===old.rotation && o.parent===old.parent)return old;
+      const geometry={id:o.id,x:o.x,y:o.y,w:o.w,h:o.h,rotation:o.rotation,parent:o.parent};
+      patches.push(geometry);return {...old,...geometry};
+    })};
+    if(transformed)pendingGeometry.push({pageId:current,items:patches});else fullRecovery=true;
+    const entry={doc:transformedPage?{...previous,pageHistory:undefined,pages:previous.pages.map(p=>
+      p===transformed?transformedPage:p)}:$state.snapshot(editable),page:current};
     if(merge)revisions[revision]=entry;
     else{revisions.splice(revision+1);revisions.push(entry);if(revisions.length>101)revisions.shift();revision=revisions.length-1;}
     revisionCount=revisions.length;typingField=textField;lastTyped=performance.now();
@@ -1845,6 +1853,31 @@
   let recoveryTimer:ReturnType<typeof setTimeout>|undefined;
   let recoveryDialog:HTMLDialogElement;
   let recoverable=$state.raw<RecoveryDraft[]>([]);
+  let fullRecovery=true, pendingGeometry:Changes=[],baseSession='';
+  let recoveryWorker:Worker|undefined,jobId=0;
+  const jobs=new Map<number,{resolve:()=>void;reject:(error:Error)=>void}>();
+  function recoveryJob(data:Record<string,unknown>){
+    if(!recoveryWorker){
+      recoveryWorker=new Worker(new URL('./recovery.worker.ts',import.meta.url),{type:'module'});
+      recoveryWorker.onmessage=({data})=>{
+        const job=jobs.get(data.id);jobs.delete(data.id);
+        if(data.error){fullRecovery=true;job?.reject(Error(data.error));}else job?.resolve();
+      };
+      recoveryWorker.onerror=e=>{
+        fullRecovery=true;recoveryWorker?.terminate();recoveryWorker=undefined;
+        for(const job of jobs.values())job.reject(Error(e.message));jobs.clear();
+      };
+    }
+    const id=++jobId;
+    return new Promise<void>((resolve,reject)=>{
+      jobs.set(id,{resolve,reject});
+      try{recoveryWorker!.postMessage({...data,id});}catch(error){jobs.delete(id);fullRecovery=true;reject(error);}
+    });
+  }
+  function removeDraft(key:string,session:string){
+    fullRecovery=true;
+    return recoveryJob({remove:true,key,session});
+  }
   function reportRecoveryError(error:unknown){
     recordError('Local recovery',error);
     status='Local recovery failed. Save your project manually.';
@@ -1858,8 +1891,12 @@
       if(drag || gesture){queueRecovery();return;}
       try{
         const draft={projectKey:projectViewKey(true),session:recoverySession,updated:Date.now(),
-          page:current,sha:onlineProject?.sha,document:JSON.stringify(project)};
-        void writeDraft(draft).catch(reportRecoveryError);
+          page:current,sha:onlineProject?.sha};
+        const full=fullRecovery || baseSession!==recoverySession;
+        const document=full?{...revisions[revision].doc,pageHistory:$state.snapshot(project.pageHistory)}:undefined;
+        const changes=pendingGeometry;
+        pendingGeometry=[];fullRecovery=false;baseSession=recoverySession;
+        void recoveryJob({header:draft,document,changes}).catch(reportRecoveryError);
       }catch(error){reportRecoveryError(error);}
     },750);
   }
@@ -1913,6 +1950,7 @@
     history=history.filter(v=>project.pages.some(p=>p.id===v.page));cursor=history.map(v=>v.page).lastIndexOf(current);
     if(cursor<0){history.push(view());cursor=history.length-1;}trimHistory();
     if(current!==oldPage)fit();
+    fullRecovery=true;
     dirty=entry!==savedRevision || JSON.stringify(pageHistory)!==JSON.stringify(savedRevision?.doc.pageHistory);status=direction<0?'Undone':'Redone';if(dirty)queueRecovery();else void removeDraft(projectViewKey(true),recoverySession).catch(reportRecoveryError);
   }
   const readHint='Read mode is on. Press E to enable editing.';
@@ -2623,7 +2661,7 @@
       }else if(location){await invoke('save_project',{path:location,document:raw});path=location;rememberProject(location);saveProjectView();}
       else{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([raw]));a.href=url;a.download=project.name+'.tkv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
       acceptSaved(snapshot);
-      if(!dirty)void removeDraft(recoveryKey,recoverySession).catch(reportRecoveryError);else queueRecovery();
+      if(!dirty)void removeDraft(recoveryKey,recoverySession).catch(reportRecoveryError);else {fullRecovery=true;queueRecovery();}
       status=remote?'Project saved to GitHub':'Project saved';
     }catch(e){
       recordError('Project file',e);status=String(e);
