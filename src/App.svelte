@@ -3,6 +3,7 @@
   import {connectionPath,portPosition,portSides} from './connections';
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
   import {draftsFor,writeDraft,removeDraft,type RecoveryDraft} from './recovery';
+  import {duplicatePages} from './pageClipboard';
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
   import TableEditor from './TableEditor.svelte';
@@ -172,36 +173,65 @@
   const pageImages=$derived(new Map(project.pages.map(page=>[page.id,page.coverImage])));
   let ids=$state<string[]>([]);
   let canvasClipboard=$state.raw<CanvasClipboard>();
-  let pageClipboard=$state.raw<{page:Page; selection:CanvasClipboard}>();
-  let clipboardSource:{generation:number;path:string;repo?:string;departments:{id:string;name:string}[]};
+  let pageClipboard=$state.raw<{pages:Page[];token:string}>();
+  let selectedPages=$state<string[]>([]),pageAnchor='';
+  let clipboardSource:{generation:number;path:string;repo?:string;departments:typeof defaultCatalog};
   let projectGeneration=0;
   function rememberClipboardSource(){
     clipboardSource={generation:projectGeneration,path,repo:onlineProject?.repo,
-      departments:catalog.map(({id,name})=>({id,name}))};
+      departments:catalog.map(tag=>({...tag}))};
+  }
+  function selectTreePage(e:MouseEvent,p:Page){
+    if(suppressPageClick){suppressPageClick=false;return;}
+    focusArea='tree';
+    if(e.shiftKey){
+      const rows=visiblePageRows.map(row=>row.p.id);
+      const start=rows.indexOf(pageAnchor),end=rows.indexOf(p.id);
+      if(start<0){pageAnchor=p.id;selectedPages=[p.id];return;}
+      const range=rows.slice(Math.min(start,end),Math.max(start,end)+1);
+      selectedPages=e.ctrlKey || e.metaKey?[...new Set([...selectedPages,...range])]:range;
+    }else if(e.ctrlKey || e.metaKey){
+      pageAnchor=p.id;
+      selectedPages=selectedPages.includes(p.id)?selectedPages.filter(id=>id!==p.id):[...selectedPages,p.id];
+    }else void navigate(p);
   }
   function copyPage(p:Page,event?:ClipboardEvent){
     if(download)return;
-    const selection=collectSelection(p,p.items.map(item=>item.id),false)??{
-      token:'Tenkivo page '+crypto.randomUUID(),pageId:p.id,roots:[],items:[],connections:[],cut:false,pastes:0
-    };
-    pageClipboard=$state.snapshot({page:{...p,departments:pageTags.get(p.id)??[]},selection});
-    canvasClipboard=undefined;
-    rememberClipboardSource();
-    if(event){event.clipboardData?.setData('text/plain',selection.token);event.preventDefault();}
-    else void navigator.clipboard?.writeText(selection.token).catch(()=>{});
-    menu=undefined;status='Copied page: '+p.name;
+    const selection=new Set(selectedPages.includes(p.id)?selectedPages:[p.id]);
+    const pages=treeRows(project.pages).filter(({p})=>selection.has(p.id)).map(({p})=>{
+      const copy=$state.snapshot(p);
+      if(!p.parentId || !selection.has(p.parentId))copy.departments=[...pageTags.get(p.id)??[]];
+      for(const item of copy.items){
+        if(!item.attachment && item.markdown)item.attachment=localTextSource(item);
+      }
+      return copy;
+    });
+    const token='Tenkivo pages '+crypto.randomUUID();
+    pageClipboard={pages,token};canvasClipboard=undefined;rememberClipboardSource();
+    if(event){event.clipboardData?.setData('text/plain',token);event.preventDefault();}
+    else void navigator.clipboard?.writeText(token).catch(()=>{});
+    menu=undefined;status=pages.length===1?'Copied page: '+p.name:'Copied '+pages.length+' pages';
   }
-  async function transferClipboardItems(items:Item[],source:typeof clipboardSource){
-    if(source.generation===projectGeneration)return;
+  async function transferClipboardItems(items:Item[],source:typeof clipboardSource,pageBatch=false){
+    const same=source.generation===projectGeneration;
+    const transferred=new Map<string,Attachment>();
     for(const item of items){
       const attachment=item.attachment;
       if(!attachment)continue;
-      if(!onlineProject && !attachment.local)continue;
+      const copyExternal=pageBatch && !attachment.local && (!same || item.markdown);
+      if(same && !copyExternal)continue;
+      if(!onlineProject && !attachment.local && !copyExternal)continue;
+      const key=JSON.stringify(attachment);
+      const cached=transferred.get(key);
+      if(cached){item.attachment={...cached};continue;}
+      if(!onlineProject && !path)throw Error('Save the destination project before copying files.');
+
       if(onlineProject && attachment.shared?.blob && source.repo?.toLowerCase()===onlineProject.repo.toLowerCase())continue;
       const file=attachment.shared
         ? await invoke<string>('online_attachment_path',{repo:source.repo,attachment})
         : await invoke<string>('clipboard_attachment_path',{project:source.path,attachment});
       if(onlineProject){
+        if(attachment.folder)throw Error('GitHub attachments must be files. Archive the folder before copying '+item.name+'.');
         const repo=onlineProject.repo;
         const size=await invoke<number>('online_attachment_size',{path:file});
         if(size>5*1024*1024 && !await confirm('This attachment is larger than 5 MiB. Copy it to the online project?'))throw Error('Paste canceled.');
@@ -210,6 +240,7 @@
         const [imported]=await invoke<{attachment:Attachment}[]>('import_attachments',{project:path,paths:[file],local:!!path});
         item.attachment=imported.attachment;
       }
+      transferred.set(key,item.attachment);
     }
   }
   function clipboardTags(tags:string[],source:typeof clipboardSource){
@@ -230,21 +261,27 @@
       if(item.target && !valid({pageId:item.target}))delete item.target;
     }
   }
-  async function pastePage(){
-    if(!editing || busy || !pageClipboard)return;
-    const {page:original,selection}=pageClipboard;
-    const source=clipboardSource;
-    const newPage:Page={id:crypto.randomUUID(),name:original.name,folder:original.folder,coverImage:original.coverImage,items:[],
-      departments:source.generation===projectGeneration?original.departments:clipboardTags(original.departments??[],source)};
-    const pasted=preparePaste(selection,newPage,false,0,0,true);
-    newPage.items=pasted.items;newPage.connections=pasted.connections;
+  async function pastePage(parent?:Page){
+    if(!editing || busy || download || !pageClipboard)return;
+    const owner=project,source=clipboardSource;
     busy=true;menu=undefined;
     try{
-      await transferClipboardItems(newPage.items,source);
-      adaptClipboardItems(newPage.items,source,newPage);
-      commit();project.pages.push(newPage);change();await navigate(newPage);
-      status='Pasted page: '+newPage.name;
-    }catch(error){status='Could not paste page: '+String(error);recordError('Paste page',error);}
+      const {copies,addedTags,missing}=duplicatePages(pageClipboard.pages,parent?.id,project.pages,source.departments,catalog);
+      if(missing.size && !await confirm(missing.size+' link target(s) are outside the copied pages and missing from this project. Paste without those links?'))return;
+      await transferClipboardItems(copies.flatMap(p=>p.items),source,true);
+      if(project!==owner || !editing || (parent && !project.pages.includes(parent)))return;
+      commit();
+      if(addedTags.length)project.catalog=[...catalog,...addedTags];
+      project.pages.push(...copies);
+      if(parent){
+        const expanded=new Set(collapsedBranches);
+        let ancestor:Page|undefined=parent;
+        while(ancestor){expanded.delete(ancestor.id);ancestor=project.pages.find(p=>p.id===ancestor?.parentId);}
+        collapsedBranches=expanded;
+      }
+      change();await navigate(copies[0]);selectedPages=copies.map(p=>p.id);
+      status=copies.length===1?'Pasted page: '+copies[0].name:'Pasted '+copies.length+' pages';
+    }catch(error){status='Could not paste pages: '+String(error);recordError('Paste pages',error);}
     finally{busy=false;}
   }
   let picked=$derived(board.items.filter(o=>ids.includes(o.id)));
@@ -383,7 +420,7 @@
   function travel(step:number){
     if(historyMenu)historyMenu.open=false;
     const dest=history[cursor+step];if(!dest)return;
-    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;saveProjectView();tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesTags(itemTags(o),filters))));
+    stopDrawing();wire=undefined;selectedConnection='';rememberView();cursor+=step;folderCanvas=dest.ids.length?dest.page:'';current=dest.page;selectedPages=[current];pageAnchor=current;saveProjectView();tx=dest.x;ty=dest.y;zoom=dest.zoom;ids=dest.ids.filter(id=>board.items.some(o=>o.id===id && (matchesTags(itemTags(o),filters))));
     inline='';range=undefined;gesture=undefined;liveBox=undefined;drag=undefined;marquee=undefined;menu=undefined;
   }
   function setFilters(next:Department[]){filters=next;ids=picked.filter(o=>matchesTags(itemTags(o),next)).map(o=>o.id);saveProjectView();}
@@ -418,7 +455,7 @@
     if(event && !cut && focusArea==='tree' && event.target instanceof Element){
       const id=event.target.closest<HTMLElement>('[data-page]')?.dataset.page;
       const p=project.pages.find(p=>p.id===id);
-      if(p){copyPage(p,event);return;}
+      if(p){const selected=selectedPages.includes(p.id)?p:project.pages.find(page=>selectedPages.includes(page.id));if(selected)copyPage(selected,event);return;}
     }
     if(cut && !editing){if(ids.length)status=readHint;return;}
     const selection=collectSelection(board,ids,cut);
@@ -1009,8 +1046,8 @@
   function pasteCanvasContent(text:string,images:File[],point?:{x:number;y:number}){
     if(!images.length && !text.trim())return false;
     if(!editing){status=readHint;return true;}
-    if(!images.length && pageClipboard && text===pageClipboard.selection.token){
-      void pastePage();return true;
+    if(!images.length && pageClipboard && text===pageClipboard.token){
+      void pastePage(focusArea==='tree' || board.folder?project.pages.find(p=>p.id===pageAnchor)??board:undefined);return true;
     }
     if(folderIndex)return false;
     if(images.length){
@@ -1343,7 +1380,7 @@
   }
   let pagePointer:{id:string;x:number;y:number;pointer:number}|undefined, suppressPageClick=false;
   function pageDown(e:PointerEvent,p:Page){
-    if(isTauri() && editing && e.button===0){suppressPageClick=false;pagePointer={id:p.id,x:e.clientX,y:e.clientY,pointer:e.pointerId};}
+    if(isTauri() && editing && e.button===0 && !e.shiftKey && !e.ctrlKey && !e.metaKey){suppressPageClick=false;pagePointer={id:p.id,x:e.clientX,y:e.clientY,pointer:e.pointerId};}
   }
   function pagePointerMove(e:PointerEvent,finish=false){
     if(!pagePointer || pagePointer.pointer!==e.pointerId)return;
@@ -1809,6 +1846,7 @@
     project={...structuredClone(editable),pageHistory};revision=next;
     if(editorId!==onlineIdentity?.id && !project.users?.some(u=>u.id===editorId)){stopDrawing();editing=false;editorId='';}
     current=project.pages.find(p=>p.id===affectedPage)?.id??project.pages.find(p=>p.id===entry.page)?.id??project.pages[0].id;
+    selectedPages=[current];pageAnchor=current;
     ids=ids.filter(id=>board.items.some(o=>o.id===id));
     filters=filters.filter(d=>departments.includes(d));
     history=history.filter(v=>project.pages.some(p=>p.id===v.page));cursor=history.map(v=>v.page).lastIndexOf(current);
@@ -1826,7 +1864,7 @@
     zoom=Math.max(.05,Math.min(1.35,(width-70)/w,(height-70)/h));
     tx=(width-w*zoom)/2-left*zoom; ty=(height-h*zoom)/2-top*zoom;
   }
-  async function navigate(p: Page) { stopDrawing();wire=undefined;selectedConnection=''; typingField=null;frameOnly='';playing='';
+  async function navigate(p: Page) { selectedPages=[p.id];pageAnchor=p.id;stopDrawing();wire=undefined;selectedConnection=''; typingField=null;frameOnly='';playing='';
     rememberView();folderCanvas='';current=p.id;saveProjectView(); ids=[]; inline=''; range=undefined; drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;menu=undefined;await tick();fit();
     history=history.slice(0,cursor+1);history.push(view());cursor=history.length-1;trimHistory();
   }
@@ -3117,12 +3155,12 @@
         {@const expanded=!collapsedBranches.has(p.id)}
         <button class="page-branch" aria-expanded={expanded} aria-label={(expanded?'Collapse ':'Expand ')+p.name} onclick={()=>toggleBranch(p.id)}><span aria-hidden="true">▸</span></button>
       {:else}<span class="page-branch" aria-hidden="true"></span>{/if}
-      <button class="page" class:chosen={p.id===current} data-drop={treeDrop.startsWith(p.id+' ')?treeDrop.split(' ').at(-1):''}
+      <button class="page" aria-pressed={selectedPages.includes(p.id)} class:chosen={selectedPages.includes(p.id)} data-drop={treeDrop.startsWith(p.id+' ')?treeDrop.split(' ').at(-1):''}
         onpointerdown={e=>pageDown(e,p)} draggable={editing && !isTauri()} ondragstart={e=>{draggingPage=p.id;e.dataTransfer?.setData('studio/page',p.id);}}
         ondragend={()=>{treeDrop='';draggingPage='';}} ondragover={e=>{if(editing && draggingPage){e.preventDefault();treeDrop=p.id+' '+placement(e);}}}
-        ondrop={e=>movePage(e,p)} oncontextmenu={e=>{focusArea='tree';context(e,p);}} data-page={p.id} onfocus={()=>focusArea='tree'}
+        ondrop={e=>movePage(e,p)} oncontextmenu={e=>{focusArea='tree';if(!selectedPages.includes(p.id)){selectedPages=[p.id];pageAnchor=p.id;}context(e,p);}} data-page={p.id} onfocus={()=>focusArea='tree'}
         onkeydown={e=>{if(e.key==='F2'){e.preventDefault();e.stopPropagation();if(editing)renamePage(p);else status=readHint;}}}
-        onclick={()=>{if(suppressPageClick){suppressPageClick=false;return;}focusArea='tree';void navigate(p);}}><span aria-hidden="true">{p.folder?'📁':'▧'}</span><span class="page-name">{p.name}</span></button>
+        onclick={e=>selectTreePage(e,p)}><span aria-hidden="true">{p.folder?'📁':'▧'}</span><span class="page-name">{p.name}</span></button>
       {@render tagDots(pageTags.get(p.id)??[])}
       {#if unreadCount}<button class="unread-comments" title="Read unread comments" aria-label={'Unread comments on '+p.name} onclick={()=>showComments(unreadComments(p)?p:p.items.find(o=>unreadComments(o))!)}>● {unreadCount}</button>{/if}
       {#if editorsByPage.get(p.id)?.length}
@@ -3416,8 +3454,8 @@
         <hr/>
         <button disabled={!editing} onclick={()=>{newPage(target);menu=undefined;}}>Add child page…</button>
         <button disabled={!editing} onclick={()=>convertPage(target)}>{target.folder?'Convert to page':'Convert to folder'}</button>
-        <button onclick={()=>copyPage(target)}>Copy page</button>
-        <button disabled={!editing || !pageClipboard} onclick={()=>void pastePage()}>Paste page</button>
+        <button onclick={()=>copyPage(target)}>{selectedPages.length>1?'Copy '+selectedPages.length+' pages':'Copy page'}</button>
+        <button disabled={!editing || !pageClipboard} onclick={()=>void pastePage(target)}>{pageClipboard && pageClipboard.pages.length>1?'Paste '+pageClipboard.pages.length+' pages here':'Paste page here'}</button>
         <hr/>
         <button onclick={()=>showComments(target)}>Conversations…</button>
         <button onclick={()=>showPageHistory(target)}>View page history…</button>

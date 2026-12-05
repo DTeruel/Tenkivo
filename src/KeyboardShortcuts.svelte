@@ -2,6 +2,8 @@
   const groups:{title:string;shortcuts:{action:string;keys:string[]}[]}[]=[
     {title:'Project and navigation',shortcuts:[
       {action:'Toggle read / edit mode',keys:['E']},
+      {action:'Add or remove a page from the selection',keys:['Ctrl / Cmd + click']},
+      {action:'Select a range of visible pages',keys:['Shift + click']},
       {action:'Search project',keys:['Ctrl / Cmd + F']},
       {action:'Save project',keys:['Ctrl / Cmd + S']},
       {action:'Focus selection or page',keys:['F']},

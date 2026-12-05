@@ -361,3 +361,4 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .flyout-panel .object-departments{margin:0}
 .flyout-label{display:flex;align-items:center;gap:7px}
 .flyout-panel .context-color-controls{width:min(194px,calc(100vw - 24px));gap:7px;padding:3px}
+.tree-row .page { user-select:none; }
