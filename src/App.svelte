@@ -2,7 +2,8 @@
   import { onMount, tick, untrack } from 'svelte';
   import {connectionPath,portPosition,portSides} from './connections';
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
-  import {draftsFor,type Changes,type Geometry,type RecoveryDraft} from './recovery';
+  import {prepareClipboardImage} from './clipboardImage';
+  import {draftsFor,readDraft,type Changes,type Geometry,type DraftHeader} from './recovery';
   import {duplicatePages} from './pageClipboard';
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
@@ -1074,6 +1075,18 @@
     }
     return true;
   }
+  let pastingImages=false;
+  async function pasteImages(images:File[],replacement:Item|undefined,point?:{x:number;y:number}){
+    if(pastingImages){status='An image paste is already in progress.';return;}
+    pastingImages=true;
+    try{
+      if(replacement && images.length===1)await replaceImage(replacement,images[0]);
+      else await importEmbeddedImages(images.map(file=>({name:file.name,read:async()=>{
+        const prepared=await prepareClipboardImage(file);
+        return {source:await readImageFile(prepared.file),width:prepared.width,height:prepared.height};
+      }})),point?.x,point?.y);
+    }finally{pastingImages=false;}
+  }
   function pasteCanvasContent(text:string,images:File[],point?:{x:number;y:number}){
     if(!images.length && !text.trim())return false;
     if(!editing){status=readHint;return true;}
@@ -1083,8 +1096,7 @@
     if(folderIndex)return false;
     if(images.length){
       const replacement=ids.length===1 && active?.kind==='Image'?active:undefined;
-      if(replacement && images.length===1)void replaceImage(replacement,images[0]);
-      else void importImages(images,point?.x,point?.y);
+      void pasteImages(images, replacement, point);
     }
     else if(canvasClipboard && text===canvasClipboard.token)void pasteObjects(point);
     else if(!insertUrl(text,point?.x,point?.y))add('Note',{...point,body:text,markdown:looksLikeMarkdown(text)});
@@ -1852,9 +1864,9 @@
   let recoverySession:string=crypto.randomUUID();
   let recoveryTimer:ReturnType<typeof setTimeout>|undefined;
   let recoveryDialog:HTMLDialogElement;
-  let recoverable=$state.raw<RecoveryDraft[]>([]);
+  let recoverable=$state.raw<DraftHeader[]>([]);
   let fullRecovery=true, pendingGeometry:Changes=[],baseSession='';
-  let recoveryWorker:Worker|undefined,jobId=0;
+  let recoveryWorker:Worker|undefined,jobId=0,recoveryWriting=false;
   const jobs=new Map<number,{resolve:()=>void;reject:(error:Error)=>void}>();
   function recoveryJob(data:Record<string,unknown>){
     if(!recoveryWorker){
@@ -1888,7 +1900,7 @@
     recoveryTimer=setTimeout(()=>{
       recoveryTimer=undefined;
       if(generation!==projectGeneration || !dirty || welcome || download)return;
-      if(drag || gesture){queueRecovery();return;}
+      if(drag || gesture || recoveryWriting){queueRecovery();return;}
       try{
         const draft={projectKey:projectViewKey(true),session:recoverySession,updated:Date.now(),
           page:current,sha:onlineProject?.sha};
@@ -1896,7 +1908,8 @@
         const document=full?{...revisions[revision].doc,pageHistory:$state.snapshot(project.pageHistory)}:undefined;
         const changes=pendingGeometry;
         pendingGeometry=[];fullRecovery=false;baseSession=recoverySession;
-        void recoveryJob({header:draft,document,changes}).catch(reportRecoveryError);
+        recoveryWriting=true;
+        void recoveryJob({header:draft,document,changes}).catch(reportRecoveryError).finally(()=>{recoveryWriting=false;});
       }catch(error){reportRecoveryError(error);}
     },750);
   }
@@ -1910,10 +1923,12 @@
       if((manual || drafts.length) && !recoveryDialog.open)recoveryDialog.showModal();
     }catch(error){reportRecoveryError(error);}
   }
-  async function recover(draft:RecoveryDraft){
+  async function recover(draft:DraftHeader){
     if(dirty || !canSaveProject || draft.projectKey!==projectViewKey(true))return;
     try{
-      const recovered:unknown=JSON.parse(draft.document);
+      const generation=projectGeneration;
+      const recovered=await readDraft(draft);
+      if(generation!==projectGeneration || dirty || !canSaveProject)return;
       if(!validProject(recovered))throw Error('Invalid recovery draft.');
       if(onlineProject)checkOnlineAttachments(recovered);
       project=recovered;
@@ -2300,13 +2315,14 @@
     }else board.items.push(o);
     ids=[o.id];focusArea='canvas';change();return o;
   }
-  async function importEmbeddedImages(files:{name:string;read:()=>Promise<string>}[], x=(width/2-tx)/zoom,y=(height/2-ty)/zoom,warnLarge=true) {
+  async function importEmbeddedImages(files:{name:string;read:()=>Promise<string|{source:string;width:number;height:number}>}[], x=(width/2-tx)/zoom,y=(height/2-ty)/zoom,warnLarge=true) {
     if(!editing || !files.length)return;
     const owner=project,sourcePage=current;
     let failure='';
     for(const [i,f] of files.entries()) {
       try {
-        const source=await f.read();
+        const data=await f.read();
+        const source=typeof data==='string'?data:data.source;
         if(project!==owner || current!==sourcePage || !editing)return;
         if(onlineProject && warnLarge){
           const encodedLength=source.length-source.indexOf(',')-1;
@@ -2315,9 +2331,13 @@
           if(!await confirmOnlineFile(f.name,bytes))continue;
           if(project!==owner || current!==sourcePage || !editing)return;
         }
-        const img=new Image();img.src=source;await img.decode();
+        let dimensions=typeof data==='string'?undefined:data;
+        if(!dimensions){
+          const img=new Image();img.src=source;await img.decode();
+          dimensions={source,width:img.naturalWidth,height:img.naturalHeight};
+        }
         if(project!==owner || current!==sourcePage || !editing)return;
-        const w=Math.min(360,img.naturalWidth), h=w*img.naturalHeight/img.naturalWidth+32;
+        const w=Math.min(360,dimensions.width), h=w*dimensions.height/dimensions.width+32;
         add('Image',{name:f.name,source,w,h,department:'Art',x:x+i*18,y:y+i*18});
       }catch(error){recordError('Image import',error);failure='Could not import '+f.name+'. '+String(error);}
     }
@@ -2394,10 +2414,10 @@
     const stillSelected=()=>editing && project===owner && board===page && active===o &&
       ids.length===1 && page.items.includes(o) && o.source===previous && o.attachment===attachment;
     try{
-      const source=await readImageFile(file);
-      const image=new Image();image.src=source;await image.decode();
+      const prepared=await prepareClipboardImage(file);
+      const source=await readImageFile(prepared.file);
       if(!stillSelected())return;
-      if(onlineProject && !await confirmOnlineFile(file.name,file.size))return;
+      if(onlineProject && !await confirmOnlineFile(file.name,prepared.file.size))return;
       if(!stillSelected())return;
       cropEdit=undefined;
       o.source=source;
