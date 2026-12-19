@@ -1,21 +1,26 @@
 // Serialize original reads and decodes, including attachments. Skip stale requests before IO.
 let tail=Promise.resolve();
-export function queuePreview(read:()=>Promise<string>, edge:number, signal:AbortSignal){
+export function queuePreview(read:()=>Promise<string|Blob>, edge:number, signal:AbortSignal){
   const task=tail.then(async()=>{
     if(signal.aborted)return;
     const source=await read();
     if(signal.aborted)return;
-    if(!/^data:image\/(png|jpe?g|webp|bmp);base64,/i.test(source))return source;
-    // Decode in small blocks. Native WebViews can block fetch(data:) via CSP.
-    const parts:Uint8Array<ArrayBuffer>[]=[];
-    for(let i=source.indexOf(',')+1;i<source.length;i+=65536){
-      const chars=atob(source.slice(i,i+65536));
-      const bytes=new Uint8Array(chars.length);
-      for(let j=0;j<chars.length;j++)bytes[j]=chars.charCodeAt(j);
-      parts.push(bytes);
+    let blob:Blob;
+    if(typeof source!=='string')blob=source;
+    else{
+      if(!/^data:image\/(png|jpe?g|webp|bmp);base64,/i.test(source))return source;
+      // Decode in small blocks. Native WebViews can block fetch(data:) via CSP.
+      const parts:Uint8Array<ArrayBuffer>[]=[];
+      for(let i=source.indexOf(',')+1;i<source.length;i+=65536){
+        const chars=atob(source.slice(i,i+65536));
+        const bytes=new Uint8Array(chars.length);
+        for(let j=0;j<chars.length;j++)bytes[j]=chars.charCodeAt(j);
+        parts.push(bytes);
+      }
+      blob=new Blob(parts,{type:source.slice(5,source.indexOf(';'))});
+      parts.length=0;
     }
-    const blob=new Blob(parts,{type:source.slice(5,source.indexOf(';'))});
-    parts.length=0;
+    if(blob.type==='image/gif')return blob;
     if(signal.aborted)return;
     // Keep animated formats alive. acTL precedes the first frame in APNG.
     const head=await blob.slice(0,1024).text();

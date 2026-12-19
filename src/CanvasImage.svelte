@@ -3,7 +3,7 @@
   import type {ImageCrop} from './model';
 
   let {src,name,crop,draft,onCrop,zoom=1,rotation=0,printing=false}:{
-    src:string|(()=>Promise<string>);name:string;crop?:ImageCrop;draft?:ImageCrop;
+    src:string|(()=>Promise<Blob>);name:string;crop?:ImageCrop;draft?:ImageCrop;
     onCrop?:(crop:ImageCrop)=>void;zoom?:number;rotation?:number;printing?:boolean;
   }=$props();
   let image=$state<HTMLImageElement>();

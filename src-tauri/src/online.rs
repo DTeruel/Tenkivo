@@ -33,7 +33,6 @@ pub struct Online {
     session_dir: PathBuf,
     cache_root: PathBuf,
     discovery_request: AtomicU64,
-    staging: Mutex<Option<tempfile::TempDir>>,
 }
 
 impl Online {
@@ -43,7 +42,6 @@ impl Online {
             session_dir,
             cache_root,
             discovery_request: AtomicU64::new(0),
-            staging: Mutex::new(None),
         }
     }
 }

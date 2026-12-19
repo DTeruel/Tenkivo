@@ -246,6 +246,7 @@ pub fn run() {
         .setup(move |app| {
             use tauri::Manager;
             let local_data = app.path().local_data_dir()?;
+            diagnostics::start_trace(local_data.join("Tenkivo").join("Diagnostics"));
             let session_dir = app.path().app_local_data_dir()?;
             let cache_root = local_data.join("Tenkivo").join("Cache").join("Projects");
             app_data::migrate(&local_data, &session_dir, &cache_root);
@@ -273,6 +274,25 @@ pub fn run() {
                 use windows::core::Interface;
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_J, VK_MENU, VK_SHIFT};
                 window.with_webview(|view| unsafe {
+                    if let Ok(webview)=view.controller().CoreWebView2(){
+                        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+                        let failed=webview2_com::ProcessFailedEventHandler::create(Box::new(|_,args|{
+                            let mut kind=COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
+                            let mut reason=COREWEBVIEW2_PROCESS_FAILED_REASON(-1);
+                            let mut exit=0;
+                            if let Some(args)=args{
+                                let _=args.ProcessFailedKind(&mut kind);
+                                if let Ok(detail)=args.cast::<ICoreWebView2ProcessFailedEventArgs2>(){
+                                    let _=detail.Reason(&mut reason);
+                                    let _=detail.ExitCode(&mut exit);
+                                }
+                            }
+                            diagnostics::trace(&format!("WebView2 failure kind={} reason={} exit={exit}",kind.0,reason.0));
+                            Ok(())
+                        }));
+                        let mut cookie=0;
+                        if webview.add_ProcessFailed(&failed,&mut cookie).is_err(){diagnostics::trace("WebView2 monitor unavailable");}
+                    }
                     let settings = view.controller().CoreWebView2()
                         .and_then(|webview| webview.Settings())
                         .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
@@ -307,6 +327,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             generate_cloudflare_image,
             diagnostics::take_native_diagnostics,
+            diagnostics::memory_sample,
+            online::files::store_canvas_image,
             online::github_client_id,
             online::online_sign_in,
             online::online_poll,
@@ -340,6 +362,7 @@ pub fn run() {
             export::open_pdf_location,
             attachments::import_attachments,
             attachments::clipboard_attachment_path,
+            attachments::canvas_image_bytes,
             attachments::attachment_image,
             attachments::read_markdown,
             attachments::save_markdown,

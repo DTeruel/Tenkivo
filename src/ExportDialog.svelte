@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {materializeAttachment} from './sharedAttachment';
   import {renderMarkdown} from './markdown';
   import {connectionPath,portPosition} from "./connections";
   import TablePreview from './TablePreview.svelte';
@@ -11,8 +12,8 @@
   import {save} from './diagnostics.svelte';
   import {frameHeaderText,defaultCatalog,textParts,webAddress,type Page,type Project,type Destination} from './model';
   import {layout,width,height,type Sheet} from './print-layout';
-  let {project,path,filters,pageTags,convert,ensureSaved,notify}:{
-    project:Project;path:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;notify:(message:string,destination?:string)=>void
+  let {project,path,repo,filters,pageTags,convert,ensureSaved,notify}:{
+    project:Project;path:string;repo?:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;notify:(message:string,destination?:string)=>void
   }=$props();
   let dialog:HTMLDialogElement, printRoot:HTMLDivElement;
   let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
@@ -41,7 +42,7 @@
         if(token!==generation)return;
         if(o.kind==='Image' && o.attachment){
           const key=JSON.stringify(o.attachment);
-          if(!(key in sources))try{sources[key]=await invoke<string>('attachment_image',{project:path,attachment:o.attachment});}catch{sources[key]='';}
+          if(!(key in sources))try{sources[key]=await invoke<string>('attachment_image',{project:path,attachment:await materializeAttachment({...o.attachment},repo)});}catch{sources[key]='';}
         }
       }
     }

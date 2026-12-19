@@ -35,7 +35,7 @@
     if(!dialog.open)ask('Editor logs');
     if(dialogType==='Editor logs')diagnostics.unreadErrors=0;
   }
-  import { isTauri } from '@tauri-apps/api/core';
+  import { invoke as rawInvoke, isTauri } from '@tauri-apps/api/core';
   import { open, save, confirm } from './diagnostics.svelte';
   import { frameHeaderText, defaultCatalog, tagPresets, availablePresetTags, addTagPreset, editBody, item, page, snapDefaults, textParts, treeRows, validProject, migrateLegacyDiagrams } from './model';
   import {richNote} from './richNote';
@@ -764,6 +764,7 @@
       throw Error('This document contains local file paths, including possible entries in page history. Online projects require shared attachments.');
   }
   function snapshotForSave(online=false){
+    sampleMemory(3);
     commit();typingField=null;
     const pageHistory=checkpointPages();
     const document={...project,pageHistory};
@@ -794,13 +795,30 @@
         status='Online project created · '+repo;
         void discoverProjects();
       }else if(action==='save'){
-        const snapshot=snapshotForSave(true);
-        const saved=await invoke<{sha:string;branch:string}>('online_save',{repo,branch:null,sha:null,document:snapshot.raw});
+        const snapshot=snapshotForSave();
+        const doc=shareSnapshot({...project,pageHistory:snapshot.pageHistory});
+        const copies=new Map<string,Attachment>();
+        for(const page of [...doc.pages,...doc.trash??[],...(doc.pageHistory??[]).map(v=>v.page)]){
+          for(const item of page.items){
+            const a=item.attachment;
+            if(item.kind!=='Image' || !a?.local || a.shared)continue;
+            let shared=copies.get(a.path);
+            if(!shared){
+              const file=await invoke<string>('clipboard_attachment_path',{project:path,attachment:a});
+              shared=await invoke<Attachment>('stage_online_attachment',{repo,path:file});
+              copies.set(a.path,shared);
+            }
+            item.attachment=shared;
+          }
+        }
+        checkOnlineAttachments(doc);
+        if(revisions[revision]!==snapshot.revision || pending)throw Error('Project changed. Please save again.');
+        const saved=await invoke<{sha:string;branch:string}>('online_save',{repo,branch:null,sha:null,document:copies.size?JSON.stringify(doc):snapshot.raw});
         onlineProject={repo,...saved,writable:true};path='';
         saveProjectView();
         rememberOnlineProject(onlineProject);
         if(editing && onlineIdentity)editorId=onlineIdentity.id;
-        acceptSaved(snapshot);
+        if(copies.size){project=doc;resetEdits(true);}else acceptSaved(snapshot);
         status='Project saved online · '+repo;
         void discoverProjects();
       }else{
@@ -906,7 +924,16 @@
           const note=add('Note',{name,attachment,body,markdown:true,markdownBaseline:body,x:left,y:top});
           if(note && !copyText)localStorage.setItem(linkedTextKey(note.id),file);
         }else if(/\.(png|jpg|jpeg|gif|webp)$/i.test(name)){
-          await importEmbeddedImages([{name,read:()=>invoke<string>('read_embedded_image',{path:file})}],left,top,false);
+          const attachment=await invoke<Attachment>('stage_online_attachment',{repo,path:file});
+          if(!stillEditing())return;
+          const src=await invoke<string>('read_embedded_image',{path:file});
+          const img=new Image();
+          img.src=src;
+          await img.decode();
+          const w=Math.min(360,img.naturalWidth),h=w*img.naturalHeight/img.naturalWidth+32;
+          img.removeAttribute('src');
+          if(!stillEditing())return;
+          add('Image',{name,attachment,w,h,department:'Art',x:left,y:top});
         }else{
           const attachment=await invoke<Attachment>('stage_online_attachment',{repo,path:file});
           if(!stillEditing())return;
@@ -1077,16 +1104,31 @@
     }
     return true;
   }
+  // Events: 0 heartbeat, 1 paste, 2 image stored, 3 save, 4 recovery, 5 navigation, 6 import.
+  function sampleMemory(event:number,bytes=0){
+    if(!isTauri() || androidViewer)return;
+    const heap=(performance as Performance & {memory?:{usedJSHeapSize:number;jsHeapSizeLimit:number}}).memory;
+    const images=document.querySelectorAll<HTMLImageElement>('.image-content img');
+    let pixels=0;
+    for(const image of images)pixels+=image.naturalWidth*image.naturalHeight;
+    void rawInvoke('memory_sample',{event,metrics:[heap?.usedJSHeapSize??0,heap?.jsHeapSizeLimit??0,
+      images.length,pixels,revisions.length,project.pageHistory?.length??0,bytes,Number(!!onlineProject)]}).catch(()=>{});
+  }
+  async function storeImage(file:File):Promise<Pick<Item,'source'|'attachment'>>{
+    if(!isTauri() || (!path && !onlineProject))return {source:await readImageFile(file)};
+    const header=JSON.stringify([path,onlineProject?.repo??null,file.type])+'\n';
+    const payload=await new Blob([header,file]).arrayBuffer();
+    const attachment=await rawInvoke<Attachment>('store_canvas_image',payload);
+    sampleMemory(2,file.size);
+    return {attachment};
+  }
   let pastingImages=false;
   async function pasteImages(images:File[],replacement:Item|undefined,point?:{x:number;y:number}){
     if(pastingImages){status='An image paste is already in progress.';return;}
-    pastingImages=true;
+    pastingImages=true;sampleMemory(1,images.reduce((n,f)=>n+f.size,0));
     try{
       if(replacement && images.length===1)await replaceImage(replacement,images[0]);
-      else await importEmbeddedImages(images.map(file=>({name:file.name,read:async()=>{
-        const prepared=await prepareClipboardImage(file);
-        return {source:await readImageFile(prepared.file),width:prepared.width,height:prepared.height};
-      }})),point?.x,point?.y);
+      else await importImages(images,point?.x,point?.y,true);
     }finally{pastingImages=false;}
   }
   function pasteCanvasContent(text:string,images:File[],point?:{x:number;y:number}){
@@ -1913,6 +1955,7 @@
         const draft={projectKey:projectViewKey(true),session:recoverySession,updated:Date.now(),
           page:current,sha:onlineProject?.sha};
         const full=fullRecovery || baseSession!==recoverySession;
+        if(full)sampleMemory(4);
         const document=full?packDraft({...revisions[revision].doc,pageHistory:shareSnapshot(project.pageHistory)},draftImages):undefined;
         const changes=pendingGeometry;
         pendingGeometry=[];fullRecovery=false;baseSession=recoverySession;
@@ -1986,7 +2029,7 @@
     zoom=Math.max(.05,Math.min(1.35,(width-70)/w,(height-70)/h));
     tx=(width-w*zoom)/2-left*zoom; ty=(height-h*zoom)/2-top*zoom;
   }
-  async function navigate(p: Page) { selectedPages=[p.id];pageAnchor=p.id;stopDrawing();wire=undefined;selectedConnection=''; typingField=null;frameOnly='';playing='';
+  async function navigate(p: Page) { sampleMemory(5); selectedPages=[p.id];pageAnchor=p.id;stopDrawing();wire=undefined;selectedConnection=''; typingField=null;frameOnly='';playing='';
     rememberView();folderCanvas='';current=p.id;saveProjectView(); ids=[]; inline=''; range=undefined; drag=undefined;gesture=undefined;liveBox=undefined;marquee=undefined;menu=undefined;await tick();fit();
     history=history.slice(0,cursor+1);history.push(view());cursor=history.length-1;trimHistory();
   }
@@ -2323,33 +2366,26 @@
     }else board.items.push(o);
     ids=[o.id];focusArea='canvas';change();return o;
   }
-  async function importEmbeddedImages(files:{name:string;read:()=>Promise<string|{source:string;width:number;height:number}>}[], x=(width/2-tx)/zoom,y=(height/2-ty)/zoom,warnLarge=true) {
+  async function importImages(files:File[],x=(width/2-tx)/zoom,y=(height/2-ty)/zoom,clipboard=false){
     if(!editing || !files.length)return;
     const owner=project,sourcePage=current;
+    const active=()=>project===owner && current===sourcePage && editing;
     let failure='';
-    for(const [i,f] of files.entries()) {
-      try {
-        const data=await f.read();
-        const source=typeof data==='string'?data:data.source;
-        if(project!==owner || current!==sourcePage || !editing)return;
-        if(onlineProject && warnLarge){
-          const encodedLength=source.length-source.indexOf(',')-1;
-          const padding=source.endsWith('==')?2:source.endsWith('=')?1:0;
-          const bytes=Math.floor(encodedLength*3/4)-padding;
-          if(!await confirmOnlineFile(f.name,bytes))continue;
-          if(project!==owner || current!==sourcePage || !editing)return;
-        }
-        let dimensions=typeof data==='string'?undefined:data;
-        if(!dimensions){
-          const img=new Image();img.src=source;await img.decode();
-          dimensions={source,width:img.naturalWidth,height:img.naturalHeight};
-        }
-        if(project!==owner || current!==sourcePage || !editing)return;
-        const w=Math.min(360,dimensions.width), h=w*dimensions.height/dimensions.width+32;
-        add('Image',{name:f.name,source,w,h,department:'Art',x:x+i*18,y:y+i*18});
-      }catch(error){recordError('Image import',error);failure='Could not import '+f.name+'. '+String(error);}
+    for(const [i,input] of files.entries()){
+      try{
+        if(!active())return;
+        sampleMemory(6,input.size);
+        const {file,width:w0,height:h0}=await prepareClipboardImage(input,clipboard);
+        if(!active())return;
+        if(onlineProject && !await confirmOnlineFile(file.name,file.size))continue;
+        if(!active())return;
+        const stored=await storeImage(file);
+        if(!active())return;
+        const w=Math.min(360,w0);
+        add('Image',{name:file.name,...stored,w,h:w*h0/w0+32,department:'Art',x:x+i*18,y:y+i*18});
+      }catch(error){recordError('Image import',error);failure='Could not import '+input.name+'. '+String(error);}
     }
-    if(failure && project===owner && current===sourcePage)status=failure;
+    if(failure && active())status=failure;
   }
   function readImageFile(file:File){
     return new Promise<string>((resolve,reject)=>{
@@ -2361,9 +2397,6 @@
         reader.onerror=()=>reject('The image could not be read.');
         reader.readAsDataURL(file);
     });
-  }
-  function importImages(files:File[],x?:number,y?:number) {
-    return importEmbeddedImages(files.map(file=>({name:file.name,read:()=>readImageFile(file)})),x,y);
   }
   let pageImageInput:HTMLInputElement;
   let pageImageTarget:Page|undefined;
@@ -2391,7 +2424,7 @@
     try{
       const image=new Image();
       if(input instanceof File)image.src=await readImageFile(input);
-      else if(input.attachment)image.src=await invoke<string>('attachment_image',{project:path,attachment:{...input.attachment}});
+      else if(input.attachment)image.src=await invoke<string>('attachment_image',{project:path,attachment:await materializeAttachment({...input.attachment},onlineProject?.repo)});
       else if(input.source)image.src=input.source;
       else throw Error('Image unavailable.');
       await image.decode();
@@ -2423,13 +2456,15 @@
       ids.length===1 && page.items.includes(o) && o.source===previous && o.attachment===attachment;
     try{
       const prepared=await prepareClipboardImage(file);
-      const source=await readImageFile(prepared.file);
+
       if(!stillSelected())return;
       if(onlineProject && !await confirmOnlineFile(file.name,prepared.file.size))return;
       if(!stillSelected())return;
       cropEdit=undefined;
-      o.source=source;
-      o.attachment=undefined;
+      const stored=await storeImage(prepared.file);
+      if(!stillSelected())return;
+      o.source=stored.source;
+      o.attachment=stored.attachment;
       o.imageCrop=undefined;
       change();
     }catch(error){
@@ -2860,6 +2895,7 @@
       openNextProjectInReadMode=true;
     }).catch(()=>{}):undefined;
 
+    const memoryTimer=isTauri() && !androidViewer?setInterval(()=>sampleMemory(0),5000):undefined;
     let diagnosticsTimer:ReturnType<typeof setInterval>|undefined;
     let collectingDiagnostics=false;
     const collect=()=>{
@@ -2928,7 +2964,7 @@
     if(!isTauri())window.addEventListener('beforeunload',before);
     return ()=>{
       presence.setTarget(null);
-      window.removeEventListener('focus',refresh);updateChecksActive=false;clearTimeout(updateTimer);++signInAttempt;clearTimeout(signInTimer);++restoreAttempt;++discoveryAttempt;if(restoreFrame!==undefined)cancelAnimationFrame(restoreFrame);clearInterval(diagnosticsTimer);void listener?.then(stop=>stop?.()).catch(error=>recordError('Drag and drop listener',error));window.removeEventListener('beforeunload',before);
+      window.removeEventListener('focus',refresh);updateChecksActive=false;clearTimeout(updateTimer);++signInAttempt;clearTimeout(signInTimer);++restoreAttempt;++discoveryAttempt;if(restoreFrame!==undefined)cancelAnimationFrame(restoreFrame);clearInterval(memoryTimer);clearInterval(diagnosticsTimer);void listener?.then(stop=>stop?.()).catch(error=>recordError('Drag and drop listener',error));window.removeEventListener('beforeunload',before);
       void closeListener?.then(stop=>stop?.()).catch(error=>recordError('Window close listener',error));
     };
   });
@@ -3390,7 +3426,7 @@
               {@const draft=cropping?.item===o?cropping.area:undefined}
               {@const onCrop=(area:ImageCrop)=>{if(cropping?.item===o)cropping.area=area;}}
               {#if o.attachment}
-                <AttachmentImage project={path} attachment={o.attachment} name={o.name}
+                <AttachmentImage repo={onlineProject?.repo} project={path} attachment={o.attachment} name={o.name}
                   crop={o.imageCrop} {draft} {onCrop} {zoom} rotation={o.rotation}/>
               {:else if o.source}
                 <CanvasImage src={o.source} name={o.name} crop={o.imageCrop} {draft} {onCrop} {zoom} rotation={o.rotation}/>
@@ -4074,4 +4110,4 @@
   }}/>
   <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await openProjectWithProgress(()=>f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
 </div>
-<ExportDialog bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} notify={exportNotice}/>
+<ExportDialog repo={onlineProject?.repo} bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} notify={exportNotice}/>

@@ -348,6 +348,15 @@ fn markdown_sync_preserves_copies_and_external_edits() {
 }
 
 #[tauri::command]
+pub async fn canvas_image_bytes(project:String, attachment:Attachment)->Result<tauri::ipc::Response,String>{
+    tauri::async_runtime::spawn_blocking(move || {
+        let path=resolve(&project,&attachment)?;
+        mime(&path).ok_or("Unsupported image format.")?;
+        fs::read(path).map(tauri::ipc::Response::new).map_err(|e|e.to_string())
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 pub async fn attachment_image(project: String, attachment: Attachment) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = resolve(&project, &attachment)?;

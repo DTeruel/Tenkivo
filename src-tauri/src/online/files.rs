@@ -151,23 +151,16 @@ fn child_dir(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn stage_dir(state: &Online, repo: &str) -> Result<PathBuf, String> {
-    repository_url(repo)?;
-    let mut staging = state.staging.lock().unwrap();
-    if staging.is_none() {
-        *staging = Some(tempfile::tempdir().map_err(|e| e.to_string())?);
-    }
-    child_dir(
-        staging.as_ref().unwrap().path(),
-        &hash(repo.to_ascii_lowercase().as_bytes()),
-    )
-}
-
 fn staged_file(state: &Online, repo: &str, sha: &str) -> Result<PathBuf, String> {
     if !valid_hash(sha) {
         return Err("Invalid attachment checksum.".into());
     }
-    Ok(stage_dir(state, repo)?.join(sha))
+    // Recovery drafts refer to staged files by hash across process restarts.
+    repository_url(repo)?;
+    fs::create_dir_all(&state.session_dir).map_err(|e|e.to_string())?;
+    let pending=child_dir(&state.session_dir,"PendingAssets")?;
+    let folder=child_dir(&pending,&hash(repo.to_ascii_lowercase().as_bytes()))?;
+    Ok(folder.join(sha))
 }
 
 fn checked_bytes(path: &Path, sha: &str) -> Result<Vec<u8>, String> {
@@ -231,7 +224,7 @@ pub fn stage_markdown(state:State<'_,Online>,repo:String,name:String,body:String
 fn stage_bytes(state:&Online,repo:&str,name:String,bytes:&[u8])->Result<Attachment,String>{
     let sha256 = hash(bytes);
     let staged = staged_file(&state, &repo, &sha256)?;
-    if !staged.is_file() {
+    if checked_bytes(&staged,&sha256).is_err() {
         write_file(&staged, &bytes)?;
     }
     Ok(Attachment {
@@ -389,4 +382,64 @@ pub(super) fn clear_file_cache(cache: &Path) -> Result<u64, String> {
     }
     let _ = fs::remove_dir(files);
     Ok(count)
+}
+
+#[tauri::command]
+pub fn store_canvas_image(state: State<'_, Online>, request: tauri::ipc::Request<'_>) -> Result<Attachment,String> {
+    let tauri::ipc::InvokeBody::Raw(body)=request.body() else { return Err("Expected binary image".into()); };
+    store_image(&state,body)
+}
+
+fn store_image(state:&Online,body:&[u8])->Result<Attachment,String>{
+    let split=body.iter().position(|b| *b==10).ok_or("Missing image header")?;
+    let (project,repo,mime):(String,Option<String>,String)=serde_json::from_slice(&body[..split]).map_err(|_|"Invalid image header")?;
+    let bytes=&body[split+1..];
+    let ext=match mime.as_str(){
+        "image/png" if bytes.starts_with(b"\x89PNG")=>"png",
+        "image/jpeg" if bytes.starts_with(&[255,216])=>"jpg",
+        "image/gif" if bytes.starts_with(b"GIF8")=>"gif",
+        "image/webp" if bytes.get(8..12)==Some(b"WEBP")=>"webp",
+        _=>return Err("Invalid image format".into())
+    };
+    let name=format!("{}.{}",hash(bytes),ext);
+    if let Some(repo)=repo {
+        if bytes.len()>GITHUB_FILE_LIMIT{return Err("Image exceeds GitHub's file size limit.".into());}
+        return stage_bytes(state,&repo,name,bytes);
+    }
+    let folder=crate::project_file(&project)?.with_extension("assets");
+    let root=child_dir(folder.parent().ok_or("Missing project folder")?,folder.file_name().and_then(|n|n.to_str()).ok_or("Invalid folder")?)?;
+    let file=root.join(&name);
+    if file.exists(){
+        if !fs::symlink_metadata(&file).is_ok_and(|m|m.is_file()) || fs::read(&file).map_err(|e|e.to_string())?!=bytes{return Err("Invalid stored image".into());}
+    }else{
+        write_file(&file,bytes)?;
+    }
+    Ok(Attachment{path:name,local:true,folder:false,shared:None})
+}
+
+#[cfg(test)]
+mod canvas_image_tests {
+    use super::*;
+    #[test]
+    fn paste_survives_restart_and_deduplicates() {
+        let root=tempfile::tempdir().unwrap();
+        let state=|| Online::new(root.path().join("session"),root.path().join("cache"));
+        let project=root.path().join("test.tkv");
+        let bytes=b"\x89PNGtest";
+        let packet=|repo:Option<&str>|{
+            let mut data=serde_json::to_vec(&(&project,repo,"image/png")).unwrap();
+            data.push(10);
+            data.extend(bytes);
+            data
+        };
+        let local=store_image(&state(),&packet(None)).unwrap();
+        let again=store_image(&state(),&packet(None)).unwrap();
+        assert_eq!(local.path,again.path);
+        assert_eq!(fs::read(project.with_extension("assets").join(local.path)).unwrap(),bytes);
+        let remote=store_image(&state(),&packet(Some("owner/repo"))).unwrap();
+        let key=remote.shared.unwrap().sha256;
+        assert_eq!(staged_bytes(&state(),"owner/repo",&key).unwrap(),bytes);
+        assert!(staged_bytes(&state(),"other/repo",&key).is_err());
+        assert!(store_image(&state(),b"bad").is_err());
+    }
 }
