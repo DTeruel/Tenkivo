@@ -15,7 +15,7 @@
     project:Project;path:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;notify:(message:string,destination?:string)=>void
   }=$props();
   let dialog:HTMLDialogElement, printRoot:HTMLDivElement;
-  let shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
+  let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
   let cursor=$state(0),error=$state(''),busy=$state(false),images=$state<Record<string,string>>({}),loading=$state(false),generation=0;
   const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,filtered?filters:[],tile):[],error:''};}
     catch(e){return {sheets:[] as Sheet[],error:String(e)};}});
@@ -47,7 +47,7 @@
     }
     if(token===generation){images=sources;loading=false;}
   }
-  function close(){generation++;shown=false;images={};dialog.close();}
+  function close(){generation++;shown=false;printing=false;images={};dialog.close();}
   async function localize(paths:string[]){
     if(busy)return;busy=true;error='';
     try{await convert(paths);await loadImages();}
@@ -64,20 +64,24 @@
         if(!destination)return;
         await invoke('export_zip',{project:path,destination,document:JSON.stringify(project)});
       }else{
+        const windows=isTauri() && navigator.userAgent.includes('Windows');
+        const destination=windows?await save({defaultPath:name+'.pdf',filters:[{name:'PDF document',extensions:['pdf']}]}):'';
+        if(destination===null)return;
+        printing=true;
         await tick();await document.fonts.ready;
-        await Promise.all([...printRoot.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
-        if(isTauri() && navigator.userAgent.includes('Windows')){
-          const destination=await save({defaultPath:name+'.pdf',filters:[{name:'PDF document',extensions:['pdf']}]});
-          if(!destination)return;
+        for(const image of printRoot.querySelectorAll('img'))await image.decode().catch(()=>{});
+        if(windows){
           await invoke('export_pdf',{destination});
           notify('PDF exported',destination);close();return;
         }else if(isTauri()){await invoke('export_pdf',{destination:''});return;}
         else{window.print();return;}
       }
       notify('Project archive exported');close();
-    }catch(e){error=String(e);}finally{busy=false;}
+    }catch(e){error=String(e);printing=false;}finally{busy=false;}
   }
 </script>
+
+<svelte:window onafterprint={()=>{printing=false;}}/>
 
 {#snippet sheet(s:Sheet,n:number,print:boolean)}
   <section class="pdf-paper" id={print?'pdf-sheet-'+n:undefined}>
@@ -154,4 +158,4 @@
   {#if error || plan.error}<p role="alert">{error || plan.error}</p>{/if}
   <div class="dialog-actions export-actions"><button disabled={busy} onclick={close}>Cancel</button><button disabled={busy || (mode==='pdf' && (loading || !sheets.length))} onclick={run}>{busy?'Working…':mode==='zip'?'Export ZIP':'Export PDF'}</button></div>
 </dialog>
-<div class="print-root" bind:this={printRoot}>{#if shown && mode==='pdf'}{#each sheets as s,n}{@render sheet(s,n,true)}{/each}{/if}</div>
+<div class="print-root" bind:this={printRoot}>{#if printing && shown && mode==='pdf'}{#each sheets as s,n}{@render sheet(s,n,true)}{/each}{/if}</div>

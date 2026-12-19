@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import {connectionPath,portPosition,portSides} from './connections';
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
+  import {shareSnapshot} from './projectSnapshot';
   import {prepareClipboardImage} from './clipboardImage';
   import {draftsFor,readDraft,type Changes,type Geometry,type DraftHeader} from './recovery';
   import {duplicatePages} from './pageClipboard';
@@ -769,11 +770,11 @@
     return {pageHistory,raw:JSON.stringify(document),revision:revisions[revision]};
   }
   function acceptSaved(snapshot:ReturnType<typeof snapshotForSave>){
-    const {pageHistory,raw,revision:saving}=snapshot;
+    const {pageHistory,revision:saving}=snapshot;
     project.pageHistory=pageHistory;
     savedRevision={...saving,doc:{...saving.doc,pageHistory}};
+    dirty=pending || revisions[revision]!==saving;
     if(revisions[revision]===saving)revisions[revision]=savedRevision;
-    dirty=JSON.stringify(project)!==raw;
   }
   async function accessOnline(action:'open'|'save'|'reload'|'create',selectedRepo?:string,selectedBranch?:string){
     if(onlineWorking || busy || !account || (androidViewer && (action==='save' || action==='create')))return;
@@ -1697,21 +1698,26 @@
   let pageVersions=$derived((project.pageHistory??[]).filter(v=>v.page.id===historyPageId).slice().reverse());
   let chosenVersion=$derived(pageVersions.find(v=>v.id===chosenVersionId));
   let changedBy=new Map<string,ProjectUser>();
-  function pageSnapshot(p:Page){
-    const snapshot=$state.snapshot(p);
-    delete snapshot.parentId;
-    return snapshot;
+  function pageSnapshot(p:Page,previous?:Page){
+    const {parentId:_,...content}=p;
+    return shareSnapshot(content,previous);
   }
   function versionFor(p:Page, date:string|null, author?:ProjectUser, restoredFrom?:string):PageVersion{
     return {id:crypto.randomUUID(),date,author:author?{...author}:undefined,restoredFrom,page:pageSnapshot(p)};
+  }
+  function samePageContent(page:Page,previous:Page){
+    const old=pageSnapshot(previous);
+    return pageSnapshot(page,old)===old;
   }
   function checkpointPages(only?:Page){
     const versions=[...project.pageHistory??[]];
     const latestByPage=new Map(versions.map(v=>[v.page.id,v]));
     for(const page of only?[only]:[...project.pages,...project.trash??[]]){
       const latest=latestByPage.get(page.id);
-      if(!latest || JSON.stringify(latest.page)!==JSON.stringify(pageSnapshot(page))){
-        versions.push(versionFor(page,new Date().toISOString(),changedBy.get(page.id)??editor));
+      const snapshot=pageSnapshot(page,latest?.page);
+      if(snapshot!==latest?.page){
+        const author=changedBy.get(page.id)??editor;
+        versions.push({id:crypto.randomUUID(),date:new Date().toISOString(),author:author?{...author}:undefined,page:snapshot});
       }
     }
     return versions;
@@ -1824,21 +1830,21 @@
       revision>0 && revision===revisions.length-1 && revisions[revision]!==savedRevision;
     const previous=revisions[revision].doc;
     const transformed=transformPage===current && previous.pages.find(p=>p.id===current);
+    const {pageHistory:_,...editable}=project;
+    const next=transformed?undefined:shareSnapshot(editable,previous);
     if(editor && transformed){
       changedBy.set(current,{...editor});
       if(onlineProject && editing)modifiedPage=current;
     }else if(editor){
-      const previous=revisions[revision].doc;
       const oldPages=new Map([...previous.pages,...previous.trash??[]].map(p=>[p.id,p]));
-      for(const p of [...project.pages,...project.trash??[]]){
+      for(const p of [...next!.pages,...next!.trash??[]]){
         const old=oldPages.get(p.id);
-        if(!old || JSON.stringify(pageSnapshot(p))!==JSON.stringify(pageSnapshot(old))){
+        if(!old || (p!==old && !samePageContent(p,old))){
           changedBy.set(p.id,{...editor});
           if(onlineProject && editing && p.id===current)modifiedPage=current;
         }
       }
     }
-    const {pageHistory:_,...editable}=project;
     const patches:Geometry[]=[];
     const transformedPage=transformed && {...transformed,items:transformed.items.map((old,i)=>{
       const o=board.items[i];
@@ -1848,7 +1854,7 @@
     })};
     if(transformed)pendingGeometry.push({pageId:current,items:patches});else fullRecovery=true;
     const entry={doc:transformedPage?{...previous,pageHistory:undefined,pages:previous.pages.map(p=>
-      p===transformed?transformedPage:p)}:$state.snapshot(editable),page:current};
+      p===transformed?transformedPage:p)}:next!,page:current};
     if(merge)revisions[revision]=entry;
     else{revisions.splice(revision+1);revisions.push(entry);if(revisions.length>101)revisions.shift();revision=revisions.length-1;}
     revisionCount=revisions.length;typingField=textField;lastTyped=performance.now();
@@ -1966,7 +1972,7 @@
     if(cursor<0){history.push(view());cursor=history.length-1;}trimHistory();
     if(current!==oldPage)fit();
     fullRecovery=true;
-    dirty=entry!==savedRevision || JSON.stringify(pageHistory)!==JSON.stringify(savedRevision?.doc.pageHistory);status=direction<0?'Undone':'Redone';if(dirty)queueRecovery();else void removeDraft(projectViewKey(true),recoverySession).catch(reportRecoveryError);
+    dirty=entry!==savedRevision || shareSnapshot(pageHistory,savedRevision?.doc.pageHistory)!==savedRevision?.doc.pageHistory;status=direction<0?'Undone':'Redone';if(dirty)queueRecovery();else void removeDraft(projectViewKey(true),recoverySession).catch(reportRecoveryError);
   }
   const readHint='Read mode is on. Press E to enable editing.';
   function toggleEdit() { openingEditPending=false;stopDrawing();wire=undefined;selectedConnection='';if(!editing){requestEditing();return;} frameOnly='';editing=false;editorId=''; if(status===readHint)status='';inline='';gesture=undefined;liveBox=undefined;drag=undefined; }

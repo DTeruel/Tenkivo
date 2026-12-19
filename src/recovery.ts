@@ -61,7 +61,7 @@ export async function readDraft(header:DraftHeader):Promise<Project>{
   const patches=tx.objectStore('geometry').getAll(sessionRange(header.projectKey,header.session));
   await completed(tx);
   if(!read.result)throw Error('Recovery draft is unavailable.');
-  const doc:Project=JSON.parse(read.result.document);
+  const doc=decodeDocument(read.result);
   if(patches.result.length){
     const pages=new Map(doc.pages.map(p=>[p.id,new Map(p.items.map(o=>[o.id,o]))]));
     for(const row of patches.result){
@@ -74,18 +74,42 @@ export async function readDraft(header:DraftHeader):Promise<Project>{
 }
 export async function persistDraft(header:DraftHeader,document:Project|undefined,changes:Changes){
   const db=await database();
-  const raw=document && JSON.stringify(document);
+  const packed=document && encodeDocument(document);
   const tx=db.transaction(['drafts','geometry','headers'],'readwrite',{durability:'strict'});
   const geometry=tx.objectStore('geometry');
-  if(raw){
+  if(packed){
     tx.objectStore('headers').put(header);
-    tx.objectStore('drafts').put({...header,document:raw});
+    tx.objectStore('drafts').put({...header,...packed});
     geometry.delete(sessionRange(header.projectKey,header.session));
   }else{
     for(const {pageId,items} of changes)for(const item of items)
       geometry.put({...header,pageId,id:item.id,geometry:item});
   }
   await completed(tx);
+}
+// Revisions may contain the same embedded image many times. Keep it once in the draft.
+function encodeDocument(project:Project){
+  const ids=new Map<string,number>();
+  const images:string[]=[];
+  const document=JSON.stringify(project,(key,value)=>{
+    if((key!=='source' && key!=='coverImage') || typeof value!=='string' || !value.startsWith('data:image/'))return value;
+    let id=ids.get(value);
+    if(id===undefined){
+      id=images.length;
+      ids.set(value,id);
+      images.push(value);
+    }
+    return id;
+  });
+  return {document,images};
+}
+function decodeDocument(draft:RecoveryDraft & {images?:string[]}):Project{
+  return JSON.parse(draft.document,(key,value)=>{
+    if(!draft.images || (key!=='source' && key!=='coverImage') || typeof value!=='number')return value;
+    const source=draft.images[value];
+    if(source===undefined)throw Error('Recovery image missing.');
+    return source;
+  });
 }
 function sessionRange(key:string,session:string){
   return IDBKeyRange.bound([key,session],[key,session,[]]);
