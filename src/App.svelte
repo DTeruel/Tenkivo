@@ -4,7 +4,7 @@
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
   import {shareSnapshot} from './projectSnapshot';
   import {prepareClipboardImage} from './clipboardImage';
-  import {draftsFor,readDraft,type Changes,type Geometry,type DraftHeader} from './recovery';
+  import {packDraft,draftsFor,readDraft,type Changes,type Geometry,type DraftHeader} from './recovery';
   import {duplicatePages} from './pageClipboard';
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
@@ -394,7 +394,8 @@
   }
   function setLimit(n:number){historyLimit=normalizeLimit(n);localStorage.setItem('navigation-limit',String(historyLimit));trimHistory();}
   function view(){return {page:current,x:tx,y:ty,zoom,ids:[...ids]};}
-  function resetViews(){fullRecovery=true;pendingGeometry=[];clearTimeout(recoveryTimer);recoveryTimer=undefined;recoverySession=crypto.randomUUID();recoverable=[];folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
+  const draftImages=new Map<string,Blob>();
+  function resetViews(){draftImages.clear();fullRecovery=true;pendingGeometry=[];clearTimeout(recoveryTimer);recoveryTimer=undefined;recoverySession=crypto.randomUUID();recoverable=[];folderCanvas='';searchQuery='';searchTag='';modifiedPage='';wire=undefined;selectedConnection='';history=[];cursor=-1;filters=[];collapsedBranches=new Set();ids=[];menu=undefined;projectGeneration++;}
   function projectViewKey(normalizePath=false){
     const localPath=normalizePath && /^[a-z]:[\\/]|^\\\\/i.test(path)
       ? path.replace(/\\/g,'/').toLowerCase()
@@ -1803,7 +1804,7 @@
     if(!p || !source || !editor || !editing || busy)return;
     commit();
     const versions=checkpointPages(p);
-    const saved=structuredClone($state.snapshot(source.page));
+    const saved=shareSnapshot(source.page);
     p.name=saved.name;p.items=saved.items;p.departments=saved.departments;p.connections=saved.connections;p.coverImage=saved.coverImage;
     versions.push(versionFor(p,new Date().toISOString(),editor,source.id));
     project.pageHistory=versions;
@@ -1817,7 +1818,7 @@
     if(saved && !project.pageHistory){
       project.pageHistory=[...project.pages,...project.trash??[]].map(p=>versionFor(p,null));
     }
-    revisions=[{doc:$state.snapshot(project),page:current}];revision=0;revisionCount=1;
+    revisions=[{doc:shareSnapshot(project),page:current}];revision=0;revisionCount=1;
     savedRevision=saved?revisions[0]:undefined;pending=false;typingField=null;dirty=!saved;
   }
   function commit(){
@@ -1894,6 +1895,7 @@
   }
   function removeDraft(key:string,session:string){
     fullRecovery=true;
+    draftImages.clear();
     return recoveryJob({remove:true,key,session});
   }
   function reportRecoveryError(error:unknown){
@@ -1911,7 +1913,7 @@
         const draft={projectKey:projectViewKey(true),session:recoverySession,updated:Date.now(),
           page:current,sha:onlineProject?.sha};
         const full=fullRecovery || baseSession!==recoverySession;
-        const document=full?{...revisions[revision].doc,pageHistory:$state.snapshot(project.pageHistory)}:undefined;
+        const document=full?packDraft({...revisions[revision].doc,pageHistory:shareSnapshot(project.pageHistory)},draftImages):undefined;
         const changes=pendingGeometry;
         pendingGeometry=[];fullRecovery=false;baseSession=recoverySession;
         recoveryWriting=true;
@@ -1962,7 +1964,7 @@
     const oldPage=current,affectedPage=direction<0?revisions[revision].page:entry.page;
     const pageHistory=project.pageHistory;
     const {pageHistory:_,...editable}=entry.doc;
-    project={...structuredClone(editable),pageHistory};revision=next;
+    project={...shareSnapshot(editable),pageHistory};revision=next;
     if(editorId!==onlineIdentity?.id && !project.users?.some(u=>u.id===editorId)){stopDrawing();editing=false;editorId='';}
     current=project.pages.find(p=>p.id===affectedPage)?.id??project.pages.find(p=>p.id===entry.page)?.id??project.pages[0].id;
     selectedPages=[current];pageAnchor=current;
@@ -2542,7 +2544,7 @@
     change();dialog.close();
   }
   type StoredPage=Page & {canvasFile:string};
-  type Download={remote:OnlineProject;groups:Map<string,StoredPage[]>;blobs:Record<string,string>;live:Map<string,string>;archive?:()=>void;total:number;done:number;error:string};
+  type Download={images:Map<string,string>;remote:OnlineProject;groups:Map<string,StoredPage[]>;blobs:Record<string,string>;live:Map<string,string>;archive?:()=>void;total:number;done:number;error:string};
 
   const waitingCanvas=$derived(!!download?.groups.has(download.live.get(current)??''));
   async function startOnlineLoad(raw:string,remote:OnlineProject){
@@ -2562,7 +2564,7 @@
       trash:manifest.trash?.map(placeholder),pageHistory:manifest.pageHistory?.map((v:PageVersion)=>({...v,page:placeholder(v.page as StoredPage)}))};
     delete (skeleton as Project & {canvasBlobs?:unknown}).canvasBlobs;
     delete (skeleton as Project & {historicAssets?:unknown}).historicAssets;
-    const job:Download={remote,groups,blobs,live,total:groups.size,done:0,error:'',archive:()=>{project.trash=manifest.trash;project.pageHistory=manifest.pageHistory;}};
+    const job:Download={images:new Map(),remote,groups,blobs,live,total:groups.size,done:0,error:'',archive:()=>{project.trash=manifest.trash;project.pageHistory=manifest.pageHistory;}};
     download=job;
     try{await load(JSON.stringify(skeleton),'',remote,true);}
     catch(error){download=undefined;throw error;}
@@ -2578,9 +2580,10 @@
         const rows=job.groups.get(key)!;
         for(const row of rows){
           const {canvasFile,...head}=row;
-          const page={...head,items:rows.length===1?items:structuredClone(items)};
+          const page={...head,items:rows.length===1?items:shareSnapshot(items)};
           const single:Project={version:1,name:'',pages:[{...page,parentId:undefined}]};
           migrateLegacyDiagrams(single);
+          poolImages(single,job.images);
           if(!validProject(single))throw Error('Invalid canvas: '+row.name);
           Object.assign(row,single.pages[0],{parentId:head.parentId});
           delete (row as Partial<StoredPage>).canvasFile;
@@ -2604,6 +2607,18 @@
       download={...job,error:String(error)};recordError('Download project canvases',error);
     }
   }
+  function poolImages(doc:Project,pool=new Map<string,string>()){
+    function intern(value:string){
+      const known=pool.get(value);
+      if(known)return known;
+      pool.set(value,value);
+      return value;
+    }
+    for(const page of [...doc.pages,...doc.trash??[],...(doc.pageHistory??[]).map(v=>v.page)]){
+      if(page.coverImage)page.coverImage=intern(page.coverImage);
+      for(const item of page.items)if(item.source?.startsWith('data:image/'))item.source=intern(item.source);
+    }
+  }
   async function load(raw:string,location:string,remote?:OnlineProject,progressive=false){
     if(!raw.trim())throw Error('This project file is empty. Create a new project or open a saved copy.');
     await openingStage(55,'Reading pages…');
@@ -2613,6 +2628,7 @@
     }
     await openingStage(75,'Checking project…');
     if(!validProject(data))throw Error('Unsupported or invalid project.');
+    poolImages(data);
     if(remote)checkOnlineAttachments(data);
     await openingStage(90,'Preparing canvas…');
     if(!progressive)download=undefined;
@@ -3385,7 +3401,7 @@
               onblur={()=>finishTitle(o,true)} onkeydown={e=>{if(e.key==='Enter' || e.key==='Escape'){e.preventDefault();e.stopPropagation();finishTitle(o,e.key==='Enter');}}}/>
               {:else}{#if o.kind==='Frame'}▣　{:else if o.kind==='Page link'}↗　{/if}{o.name}{/if}</span>{#if editing && active?.id===o.id && frameOnly===o.id}<small>Frame only</small>{/if}{@render tagDots(itemTags(o))}</div>
             {:else}{@render tagDots(itemTags(o),true)}{/if}
-            {#if linkImage}<img class="page-link-image" src={linkImage} alt="" draggable="false"/>{/if}
+            {#if linkImage}<CanvasImage src={linkImage} name={o.name} {zoom}/>{/if}
             {#if o.kind==='Attachment' && o.attachment && media}
               <MediaPlayer kind={media} project={path} attachment={o.attachment} name={o.name} repo={onlineProject?.repo}/>
             {:else if o.kind==='Attachment'}<small>{o.attachment?.folder?'Folder':'File'} · {o.attachment?.local?'Project copy':'Linked original'}</small>{/if}

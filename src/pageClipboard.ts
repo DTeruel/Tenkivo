@@ -1,7 +1,8 @@
+import {shareSnapshot} from './projectSnapshot';
 import type {DepartmentInfo, Destination, Page} from './model';
 
 export function duplicatePages(originals:Page[],parent:string|undefined,existing:Page[],sourceTags:DepartmentInfo[],targetTags:DepartmentInfo[]){
-  const copies=structuredClone(originals);
+  const copies=shareSnapshot(originals);
   const pages=new Map(originals.map(p=>[p.id,crypto.randomUUID()]));
   const objects=new Map(originals.map(p=>[p.id,new Map(p.items.map(o=>[o.id,crypto.randomUUID()]))]));
   const available=new Map(existing.map(p=>[p.id,new Set(p.items.map(o=>o.id))]));

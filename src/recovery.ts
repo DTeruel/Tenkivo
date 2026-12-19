@@ -61,7 +61,11 @@ export async function readDraft(header:DraftHeader):Promise<Project>{
   const patches=tx.objectStore('geometry').getAll(sessionRange(header.projectKey,header.session));
   await completed(tx);
   if(!read.result)throw Error('Recovery draft is unavailable.');
-  const doc=decodeDocument(read.result);
+  const record=read.result;
+  if(record.images)for(let i=0;i<record.images.length;i++){
+    if(record.images[i] instanceof Blob)record.images[i]=await record.images[i].text();
+  }
+  const doc=decodeDocument(record);
   if(patches.result.length){
     const pages=new Map(doc.pages.map(p=>[p.id,new Map(p.items.map(o=>[o.id,o]))]));
     for(const row of patches.result){
@@ -72,9 +76,9 @@ export async function readDraft(header:DraftHeader):Promise<Project>{
   }
   return doc;
 }
-export async function persistDraft(header:DraftHeader,document:Project|undefined,changes:Changes){
+export async function persistDraft(header:DraftHeader,document:ReturnType<typeof packDraft>|undefined,changes:Changes){
   const db=await database();
-  const packed=document && encodeDocument(document);
+  const packed=document && {document:JSON.stringify(document.doc),images:document.images};
   const tx=db.transaction(['drafts','geometry','headers'],'readwrite',{durability:'strict'});
   const geometry=tx.objectStore('geometry');
   if(packed){
@@ -88,20 +92,29 @@ export async function persistDraft(header:DraftHeader,document:Project|undefined
   await completed(tx);
 }
 // Revisions may contain the same embedded image many times. Keep it once in the draft.
-function encodeDocument(project:Project){
+// Blob handles cross the worker boundary without copying the original strings.
+export function packDraft(project:Project,cache:Map<string,Blob>){
   const ids=new Map<string,number>();
-  const images:string[]=[];
-  const document=JSON.stringify(project,(key,value)=>{
-    if((key!=='source' && key!=='coverImage') || typeof value!=='string' || !value.startsWith('data:image/'))return value;
+  const images:Blob[]=[];
+  function ref(value?:string){
+    if(!value?.startsWith('data:image/'))return value;
     let id=ids.get(value);
     if(id===undefined){
       id=images.length;
       ids.set(value,id);
-      images.push(value);
+      const blob=cache.get(value)??new Blob([value]);
+      cache.set(value,blob);
+      images.push(blob);
     }
     return id;
-  });
-  return {document,images};
+  }
+  function page(p:Project['pages'][number]){
+    return {...p,coverImage:ref(p.coverImage),items:p.items.map(o=>({...o,source:ref(o.source)}))};
+  }
+  const doc={...project,pages:project.pages.map(page),trash:project.trash?.map(page),
+    pageHistory:project.pageHistory?.map(v=>({...v,page:page(v.page)}))};
+  for(const key of cache.keys())if(!ids.has(key))cache.delete(key);
+  return {doc,images};
 }
 function decodeDocument(draft:RecoveryDraft & {images?:string[]}):Project{
   return JSON.parse(draft.document,(key,value)=>{

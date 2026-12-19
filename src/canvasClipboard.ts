@@ -1,3 +1,4 @@
+import {shareSnapshot} from './projectSnapshot';
 import type {Connection, Destination, Item, Page} from './model';
 
 export interface CanvasClipboard {
@@ -46,7 +47,7 @@ export function remapLinks(item:Item, map:(to:Destination)=>Destination) {
 
 export function preparePaste(clipboard:CanvasClipboard, page:Page, move:boolean, dx:number, dy:number, copyPage=false) {
   const ids=new Map(clipboard.items.map(item=>[item.id,move?item.id:crypto.randomUUID()]));
-  const items=structuredClone(clipboard.items).map(item=>{
+  const items=shareSnapshot(clipboard.items).map(item=>{
     const id=ids.get(item.id)!;
     item.parent=item.parent ? ids.get(item.parent) : undefined;
     item.id=id;

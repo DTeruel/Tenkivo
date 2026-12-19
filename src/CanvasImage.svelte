@@ -1,27 +1,43 @@
 <script lang="ts">
-  import {jpegPreview} from './jpegPreview';
+  import {queuePreview} from './imagePreview';
   import type {ImageCrop} from './model';
 
-  let {src,name,crop,draft,onCrop,zoom=1,rotation=0}:{
-    src:string;name:string;crop?:ImageCrop;draft?:ImageCrop;
-    onCrop?:(crop:ImageCrop)=>void;zoom?:number;rotation?:number;
+  let {src,name,crop,draft,onCrop,zoom=1,rotation=0,printing=false}:{
+    src:string|(()=>Promise<string>);name:string;crop?:ImageCrop;draft?:ImageCrop;
+    onCrop?:(crop:ImageCrop)=>void;zoom?:number;rotation?:number;printing?:boolean;
   }=$props();
   let image=$state<HTMLImageElement>();
   let ratio=$state(0);
   let region=$derived(draft?undefined:crop);
   let surface:HTMLDivElement;
   let displayWidth=$state(0),displayHeight=$state(0),preview=$state('');
-  const smallPreview=$derived(!draft && !crop && displayWidth>0 &&
-    Math.max(displayWidth,displayHeight)*zoom*(window.devicePixelRatio || 1)<=768);
+  let failed=$state(false);
+  const edge=$derived.by(()=>{
+    if(!displayWidth || !displayHeight)return 0;
+    const size=Math.max(displayWidth/(region?.width??1),displayHeight/(region?.height??1))*zoom*(window.devicePixelRatio || 1);
+    return Math.max(128,Math.min(2048,2**Math.ceil(Math.log2(size))));
+  });
+  let ownedUrl='';
+  function release(){if(ownedUrl)URL.revokeObjectURL(ownedUrl);ownedUrl='';}
   $effect(()=>{
-    const source=src;
-    preview='';
-    if(!smallPreview || source.length<200000 || !source.startsWith('data:image/jpeg;base64,'))return;
-    let active=true,url='';
-    void jpegPreview(source).then(blob=>{
-      if(active && blob){url=URL.createObjectURL(blob);preview=url;}
-    }).catch(()=>{ /* The original remains available if decoding fails. */ });
-    return ()=>{active=false;if(url)URL.revokeObjectURL(url);};
+    preview=printing && typeof src==='string'?src:'';
+    if(!printing && src)ratio=0;
+    failed=false;
+    return release;
+  });
+  $effect(()=>{
+    const source=src,size=edge;
+    if(printing || !size)return;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      void queuePreview(typeof source==='string'?async()=>source:source,size,controller.signal).then(result=>{
+        if(controller.signal.aborted || !result)return;
+        release();
+        preview=typeof result==='string'?result:(ownedUrl=URL.createObjectURL(result));
+        failed=false;
+      }).catch(()=>{if(!controller.signal.aborted)failed=true;});
+    },60);
+    return ()=>{clearTimeout(timer);controller.abort();};
   });
   let drag:{id:number;x:number;y:number;crop:ImageCrop;handle:string}|undefined;
   const handles=['nw','ne','sw','se'];
@@ -65,12 +81,13 @@
   <div class="image-surface" class:fit={!!ratio && !!(draft || region)}
     style:--ratio={ratio*(region?.width??1)/(region?.height??1)}
     bind:this={surface} bind:clientWidth={displayWidth} bind:clientHeight={displayHeight}>
-    <img bind:this={image} src={preview || src} decoding="async" alt={name} draggable="false" onload={readRatio} onerror={readRatio}
+    {#if preview}<img bind:this={image} src={preview} decoding="async" alt={name} draggable="false" onload={readRatio} onerror={readRatio}
       class:region={!!region && !!ratio}
       style:--image-width={region?100/region.width+'%':undefined}
       style:--image-height={region?100/region.height+'%':undefined}
       style:--image-left={region?-100*region.x/region.width+'%':undefined}
       style:--image-top={region?-100*region.y/region.height+'%':undefined}/>
+    {:else if failed}<small>Image unavailable</small>{/if}
     {#if draft && ratio}
       <div class="crop-outline" style:left={draft.x*100+'%'} style:top={draft.y*100+'%'}
         style:width={draft.width*100+'%'} style:height={draft.height*100+'%'}>

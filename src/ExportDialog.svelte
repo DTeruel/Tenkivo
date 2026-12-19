@@ -108,7 +108,7 @@
             {@const dest=o.link??(o.target?{pageId:o.target}:undefined)}
             {@const cover=o.kind==='Page link'?project.pages.find(page=>page.id===dest?.pageId)?.coverImage:undefined}
             <div class="pdf-object" class:drawing-object={!!o.drawing} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} style:left={o.x+'px'} style:top={o.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'}  style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} style:transform={'rotate('+(o.rotation??0)+'deg)'}>
-              {#if o.kind==='Image' && src}<CanvasImage {src} name={o.name} crop={o.imageCrop}/>{/if}
+              {#if o.kind==='Image' && src}<CanvasImage printing {src} name={o.name} crop={o.imageCrop}/>{/if}
               {#if o.drawing}<DrawingStroke drawing={o.drawing}/>
               {:else if o.kind==='Image' && o.showTitle===false}
                 {#if dest && sheetFor(dest)}<a class="pdf-image-link" href={sheetFor(dest)} aria-label={o.name}></a>{/if}
