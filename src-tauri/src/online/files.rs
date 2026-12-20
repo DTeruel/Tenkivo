@@ -295,6 +295,7 @@ pub async fn save_online_project_locally(
     visit_attachments(&mut document, |value, _| {
         let attachment: Attachment =
             serde_json::from_value(value.clone()).map_err(|_| "Invalid attachment.")?;
+        if attachment.shared.is_none() { return Ok(()); }
         let shared = validate_attachment(&attachment)?;
         attachments
             .entry((shared.sha256.clone(), attachment.path.clone()))
@@ -327,6 +328,7 @@ pub async fn save_online_project_locally(
             locations.insert(key.clone(), format!("{parent}/{index}/{}", attachment.path));
         }
         visit_attachments(&mut document, |value, _| {
+            if value.get("shared").is_none(){return Ok(());}
             let hash = value["shared"]["sha256"]
                 .as_str()
                 .ok_or("Invalid attachment.")?;

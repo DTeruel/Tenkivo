@@ -12,8 +12,8 @@
   import {save} from './diagnostics.svelte';
   import {frameHeaderText,defaultCatalog,textParts,webAddress,type Page,type Project,type Destination} from './model';
   import {layout,width,height,type Sheet} from './print-layout';
-  let {project,path,repo,filters,pageTags,convert,ensureSaved,notify}:{
-    project:Project;path:string;repo?:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;notify:(message:string,destination?:string)=>void
+  let {project,path,repo,filters,pageTags,convert,ensureSaved,archiveDocument,notify}:{
+    project:Project;path:string;repo?:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;archiveDocument:()=>Promise<string>;notify:(message:string,destination?:string)=>void
   }=$props();
   let dialog:HTMLDialogElement, printRoot:HTMLDivElement;
   let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
@@ -63,7 +63,7 @@
         if(!path && !await ensureSaved())throw Error('Save the project first to create its package.');
         const destination=await save({defaultPath:name+'.zip',filters:[{name:'Project archive',extensions:['zip']}]});
         if(!destination)return;
-        await invoke('export_zip',{project:path,destination,document:JSON.stringify(project)});
+        await invoke('export_zip',{project:path,destination,document:await archiveDocument()});
       }else{
         const windows=isTauri() && navigator.userAgent.includes('Windows');
         const destination=windows?await save({defaultPath:name+'.pdf',filters:[{name:'PDF document',extensions:['pdf']}]}):'';

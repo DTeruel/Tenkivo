@@ -763,13 +763,37 @@
     if(projectAttachments(doc).some(attachment=>!attachment.shared))
       throw Error('This document contains local file paths, including possible entries in page history. Online projects require shared attachments.');
   }
-  function snapshotForSave(online=false){
+  async function compactSaveDocument(doc:Project, target:string, repo?:string){
+    const attachments=new Map<string,Attachment>();
+    for(const page of [...doc.pages,...doc.trash??[],...(doc.pageHistory??[]).map(v=>v.page)]){
+      for(const item of page.items){
+        if(item.kind!=='Image' || !item.source?.startsWith('data:image/'))continue;
+        const source=item.source;
+        let attachment=attachments.get(source);
+        if(!attachment){
+          const end=source.indexOf(',');
+          const mime=source.slice(5,source.indexOf(';'));
+          if(end<0)throw Error('Invalid embedded image.');
+          const parts:Uint8Array<ArrayBuffer>[]=[];
+          for(let offset=end+1;offset<source.length;offset+=65536){
+            const chunk=atob(source.slice(offset,offset+65536));
+            parts.push(Uint8Array.from(chunk,c=>c.charCodeAt(0)));
+          }
+          attachment=await writeCanvasImage(new Blob(parts,{type:mime}),target,repo);
+          attachments.set(source,attachment);
+        }
+        item.attachment=attachment;
+        delete item.source;
+      }
+    }
+    return doc;
+  }
+  function snapshotForSave(){
     sampleMemory(3);
     commit();typingField=null;
     const pageHistory=checkpointPages();
-    const document={...project,pageHistory};
-    if(online)checkOnlineAttachments(document);
-    return {pageHistory,raw:JSON.stringify(document),revision:revisions[revision]};
+    const document=shareSnapshot({...project,pageHistory});
+    return {pageHistory,document,revision:revisions[revision]};
   }
   function acceptSaved(snapshot:ReturnType<typeof snapshotForSave>){
     const {pageHistory,revision:saving}=snapshot;
@@ -785,6 +809,7 @@
     const newName=onlineNewName.trim();
     if(action==='create' && (!newName || invalidDraftTags()))return;
     if(action!=='save' && !await confirmUnsaved(action))return;
+    const wasEditing=editing;
     onlineWorking=true;busy=true;onlineError='';
     try{
       if(action==='create'){
@@ -796,7 +821,8 @@
         void discoverProjects();
       }else if(action==='save'){
         const snapshot=snapshotForSave();
-        const doc=shareSnapshot({...project,pageHistory:snapshot.pageHistory});
+        editing=false;
+        const doc=snapshot.document;
         const copies=new Map<string,Attachment>();
         for(const page of [...doc.pages,...doc.trash??[],...(doc.pageHistory??[]).map(v=>v.page)]){
           for(const item of page.items){
@@ -811,14 +837,15 @@
             item.attachment=shared;
           }
         }
+        await compactSaveDocument(doc,'',repo);
         checkOnlineAttachments(doc);
         if(revisions[revision]!==snapshot.revision || pending)throw Error('Project changed. Please save again.');
-        const saved=await invoke<{sha:string;branch:string}>('online_save',{repo,branch:null,sha:null,document:copies.size?JSON.stringify(doc):snapshot.raw});
+        const saved=await invoke<{sha:string;branch:string}>('online_save',{repo,branch:null,sha:null,document:JSON.stringify(doc)});
         onlineProject={repo,...saved,writable:true};path='';
         saveProjectView();
         rememberOnlineProject(onlineProject);
-        if(editing && onlineIdentity)editorId=onlineIdentity.id;
-        if(copies.size){project=doc;resetEdits(true);}else acceptSaved(snapshot);
+        if(wasEditing && onlineIdentity)editorId=onlineIdentity.id;
+        if(revisions[revision]===snapshot.revision && !pending){project=doc;resetEdits(true);}else acceptSaved(snapshot);
         status='Project saved online · '+repo;
         void discoverProjects();
       }else{
@@ -835,7 +862,7 @@
       recordError('Online project · '+action,error);
       if(!dialog.open){if(welcome)welcomeError=onlineError;else status=onlineError;}
     }
-    finally{onlineWorking=false;busy=false;projectTransition='';}
+    finally{if(action==='save')editing=wasEditing;onlineWorking=false;busy=false;projectTransition='';}
   }
   async function saveAsLocal(copyOnly=false){
     if(download)return;
@@ -847,21 +874,13 @@
       const destination=await save({defaultPath:project.name+'.tkv',filters:fileFilters});
       if(destination){
         const snapshot=snapshotForSave();
-        if(copyOnly){
-          await invoke('save_online_project_locally',{repo,path:destination,document:snapshot.raw});
-          status='Local recovery copy saved';
-          return;
-        }
-        if(projectAttachments(project).some(attachment=>attachment.shared)){
-          editing=false;
-          const document=await invoke<string>('save_online_project_locally',{repo,path:destination,document:snapshot.raw});
-          const local=JSON.parse(document) as Project;
-          project=local;
-          resetEdits(true);
-        }else{
-          await invoke('save_project',{path:destination,document:snapshot.raw});
-          acceptSaved(snapshot);
-        }
+        if(!copyOnly)editing=false;
+        const doc=await compactSaveDocument(snapshot.document,destination);
+        const document=await invoke<string>('save_online_project_locally',{repo,path:destination,document:JSON.stringify(doc)});
+        if(copyOnly){status='Local recovery copy saved';return;}
+        editing=false;
+        project=JSON.parse(document) as Project;
+        resetEdits(true);
         path=destination;onlineProject=undefined;rememberProject(destination);
         saveProjectView();
         status='Project saved locally';
@@ -1116,11 +1135,14 @@
   }
   async function storeImage(file:File):Promise<Pick<Item,'source'|'attachment'>>{
     if(!isTauri() || (!path && !onlineProject))return {source:await readImageFile(file)};
-    const header=JSON.stringify([path,onlineProject?.repo??null,file.type])+'\n';
-    const payload=await new Blob([header,file]).arrayBuffer();
+    return {attachment:await writeCanvasImage(file,path,onlineProject?.repo)};
+  }
+  async function writeCanvasImage(image:Blob,target:string,repo?:string){
+    const header=JSON.stringify([target,repo??null,image.type])+'\n';
+    const payload=await new Blob([header,image]).arrayBuffer();
     const attachment=await rawInvoke<Attachment>('store_canvas_image',payload);
-    sampleMemory(2,file.size);
-    return {attachment};
+    sampleMemory(2,image.size);
+    return attachment;
   }
   let pastingImages=false;
   async function pasteImages(images:File[],replacement:Item|undefined,point?:{x:number;y:number}){
@@ -1825,7 +1847,7 @@
       let warnings:string[]=[];
       if(onlineProject){
         const remote=onlineProject;
-        const result=await invoke<{sha:string;branch:string}>('online_save',{repo:remote.repo,branch:remote.branch,sha:cleanupPreview.revision,document:JSON.stringify({...project,pageHistory:kept})});
+        const result=await invoke<{sha:string;branch:string}>('online_save',{repo:remote.repo,branch:remote.branch,sha:cleanupPreview.revision,document:JSON.stringify(await compactSaveDocument(shareSnapshot({...project,pageHistory:kept}),'',remote.repo))});
         onlineProject={...remote,...result};
       }else{
         const result=await invoke<CleanupPreview>('cleanup_local_history',{path,ids:cleanupIds,expected:cleanupPreview.revision});
@@ -2691,7 +2713,7 @@
     if(!autosaveEnabled || welcome || !dirty || !isTauri())return;
     const timer=setInterval(()=>{
       if(canSaveProject && (path || onlineProject) && !closingWindow && !launching &&
-        !gesture && !drag && !document.querySelector('dialog[open]'))void saveFile();
+        !gesture && !drag && !document.querySelector('dialog[open]'))void saveFile(false);
     },autosaveMinutes*60_000);
     return ()=>clearInterval(timer);
   });
@@ -2718,20 +2740,23 @@
   function finishMarkdown(note:Item){
     void syncMarkdown(note,path,onlineProject).catch(error=>{status=String(error);recordError('Save Markdown',error);});
   }
-  async function saveFile(){
+  let saveError=$state('');
+  async function saveFile(manual=true){
     if(androidViewer || download)return;
     if(busy)return;busy=true;
     try{
       const remote=onlineProject;
-      if(remote && (!account || !remote.writable)){status='Sign in to GitHub with write access to save this project.';return;}
+      if(remote && (!account || !remote.writable))throw Error('Sign in to GitHub with write access to save this project.');
       const recoveryKey=projectViewKey(true);
       const location=isTauri() && !remote?(path || await save({defaultPath:project.name+'.tkv',filters:fileFilters})):'';
       if(isTauri() && !remote && !location)return;
       for(const page of project.pages)for(const note of page.items){
         if(note.kind==='Note' && note.markdownBaseline!==undefined)await syncMarkdown(note,location??'',remote);
       }
-      const snapshot=snapshotForSave(!!remote);
-      const raw=snapshot.raw;
+      const snapshot=snapshotForSave();
+      if(remote || location)await compactSaveDocument(snapshot.document,location??'',remote?.repo);
+      if(remote)checkOnlineAttachments(snapshot.document);
+      const raw=JSON.stringify(snapshot.document);
       if(remote){
         const {sha}=await invoke<{sha:string}>('online_save',{repo:remote.repo,branch:remote.branch,sha:remote.sha,document:raw});
         onlineProject={...remote,sha};
@@ -2743,6 +2768,7 @@
     }catch(e){
       recordError('Project file',e);status=String(e);
       if(onlineProject && status.startsWith('Online save conflict:'))ask('Online save conflict');
+      else if(manual && !welcome){saveError=status;ask('Save failed');}
       if(welcome)welcomeError=status;
     }finally{busy=false;}
   }
@@ -3242,7 +3268,7 @@
         <hr/>
         <button disabled={busy} onclick={()=>{fileMenu.open=false;void closeProject();}}>Close Project</button>
       </div></details>
-      <button disabled={!canSaveProject} title={onlineProject && !canSaveProject && !busy?'GitHub write access is required':dirty?'Save unsaved changes':'Save project'} onclick={saveFile}>{dirty?'Save *':'Save'}</button>
+      <button disabled={!canSaveProject} title={onlineProject && !canSaveProject && !busy?'GitHub write access is required':dirty?'Save unsaved changes':'Save project'} onclick={()=>void saveFile()}>{dirty?'Save *':'Save'}</button>
       {#if onlineProject}
         <details class="file-menu" bind:this={githubMenu} ontoggle={event=>{if(event.currentTarget.open && fileMenu)fileMenu.open=false;}}>
           <summary>GitHub</summary>
@@ -3937,6 +3963,14 @@
         <button onclick={signOut}>Cancel sign-in</button>
       </div>
     {/if}
+  {:else if dialogType==='Save failed'}
+    <p>Your changes are still open. You can retry the save or keep editing.</p>
+    <p>{saveError}</p>
+    <div class="dialog-actions">
+      {#if onlineProject}<button onclick={()=>{dialog.close();void saveAsLocal(true);}}>Save a Local Copy…</button>{/if}
+      <button onclick={()=>{dialog.close();void saveFile();}}>Retry</button>
+      <button onclick={()=>dialog.close()}>Keep Editing</button>
+    </div>
   {:else if dialogType==='Online save conflict'}
     <p>Someone saved a newer version on GitHub. Your changes are still open. Save a local recovery copy before reloading, or discard them to open the latest version.</p>
     <div class="dialog-actions">
@@ -4110,4 +4144,4 @@
   }}/>
   <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await openProjectWithProgress(()=>f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
 </div>
-<ExportDialog repo={onlineProject?.repo} bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} notify={exportNotice}/>
+<ExportDialog repo={onlineProject?.repo} bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} archiveDocument={async()=>JSON.stringify(await compactSaveDocument(shareSnapshot(project),path))} notify={exportNotice}/>
