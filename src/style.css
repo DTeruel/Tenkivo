@@ -166,6 +166,8 @@ header nav {display:flex;align-items:center;gap:4px}
 .studio .shortcuts-dialog {width:min(720px,calc(100vw - 32px));min-width:0;max-height:calc(100vh - 32px)}
 .dialog-actions {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px}
 .dialog-actions button {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.recovery-draft-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:8px}
+.recovery-draft-row time {margin-inline-end:auto}
 .online-dialog-footer {padding-top:12px;border-top:1px solid var(--line)}
 .unsaved-actions {justify-content:space-between}
 

@@ -4,7 +4,7 @@
   import {collectSelection,preparePaste,remapLinks,type CanvasClipboard} from './canvasClipboard';
   import {shareSnapshot} from './projectSnapshot';
   import {prepareClipboardImage} from './clipboardImage';
-  import {packDraft,draftsFor,readDraft,type Changes,type Geometry,type DraftHeader} from './recovery';
+  import {packDraft,draftsFor,readDraft,removeDrafts,type Changes,type Geometry,type DraftHeader} from './recovery';
   import {duplicatePages} from './pageClipboard';
   import DrawingStroke from './DrawingStroke.svelte';
   import ColorDiagram from './ColorDiagram.svelte';
@@ -1936,6 +1936,8 @@
   let recoveryTimer:ReturnType<typeof setTimeout>|undefined;
   let recoveryDialog:HTMLDialogElement;
   let recoverable=$state.raw<DraftHeader[]>([]);
+  let discardDrafts=$state.raw<DraftHeader[]>([]);
+  let recoveryAction=$state(false),recoveryError=$state('');
   let fullRecovery=true, pendingGeometry:Changes=[],baseSession='';
   let recoveryWorker:Worker|undefined,jobId=0,recoveryWriting=false;
   const jobs=new Map<number,{resolve:()=>void;reject:(error:Error)=>void}>();
@@ -1992,12 +1994,35 @@
     try{
       const drafts=await draftsFor(key);
       if(generation!==projectGeneration || welcome)return;
-      recoverable=drafts;
-      if((manual || drafts.length) && !recoveryDialog.open)recoveryDialog.showModal();
+      recoverable=drafts.filter(draft=>draft.session!==recoverySession);
+      if((manual || recoverable.length) && !recoveryDialog.open){
+        discardDrafts=[];recoveryError='';recoveryDialog.showModal();
+      }
     }catch(error){reportRecoveryError(error);}
   }
+  async function discardRecoveryDrafts(){
+    if(recoveryAction || !discardDrafts.length)return;
+    const generation=projectGeneration,key=projectViewKey(true);
+    const sessions=new Set(discardDrafts
+      .filter(draft=>draft.projectKey===key && draft.session!==recoverySession)
+      .map(draft=>draft.session));
+    if(!sessions.size)return;
+    recoveryAction=true;
+    recoveryError='';
+    try{
+      await removeDrafts(key,[...sessions]);
+      if(generation!==projectGeneration)return;
+      recoverable=recoverable.filter(draft=>!sessions.has(draft.session));
+      discardDrafts=[];
+      if(!recoverable.length)recoveryDialog.close();
+    }catch(error){
+      recordError('Discard recovery drafts',error);
+      recoveryError='Could not discard the drafts. Please try again.';
+    }finally{recoveryAction=false;}
+  }
   async function recover(draft:DraftHeader){
-    if(dirty || !canSaveProject || draft.projectKey!==projectViewKey(true))return;
+    if(recoveryAction || dirty || !canSaveProject || draft.projectKey!==projectViewKey(true))return;
+    recoveryAction=true;recoveryError='';
     try{
       const generation=projectGeneration;
       const recovered=await readDraft(draft);
@@ -2009,7 +2034,10 @@
       resetViews();recoverySession=draft.session;
       await navigate(project.pages.find(p=>p.id===draft.page)??project.pages[0]);
       resetEdits(false);recoveryDialog.close();status='Draft restored. Review your changes before saving.';
-    }catch(error){reportRecoveryError(error);}
+    }catch(error){
+      reportRecoveryError(error);
+      recoveryError='Could not restore the draft.';
+    }finally{recoveryAction=false;}
   }
   let transformPage='';
   function transformChanged(){
@@ -3760,18 +3788,35 @@
       <button disabled={copying} onclick={()=>attach(true)}>{copying?'Adding…':onlineProject?'Copy to repository':'Copy to project'}</button>
     </div>
   </dialog>
-  <dialog bind:this={recoveryDialog} aria-label="Local recovery">
+  <dialog bind:this={recoveryDialog} aria-label="Local recovery" oncancel={event=>{
+    if(recoveryAction || discardDrafts.length){event.preventDefault();if(!recoveryAction)discardDrafts=[];}
+  }}>
     <h2>Local recovery</h2>
-    {#if recoverable.length}
-      <p>These drafts are stored on this device. Restore one to review it before saving.</p>
-      {#each recoverable as draft}
-        <p>{new Date(draft.updated).toLocaleString()}
-          <button disabled={dirty || !canSaveProject} onclick={()=>recover(draft)}>Restore draft</button>
-        </p>
-      {/each}
-      {#if dirty}<p>Save your current changes before restoring a draft.</p>{/if}
-    {:else}<p>No local recovery drafts for this project.</p>{/if}
-    <button onclick={()=>recoveryDialog.close()}>Close</button>
+    {#if discardDrafts.length}
+      <p>{discardDrafts.length===1?'Permanently discard this local recovery draft?':'Permanently discard all '+discardDrafts.length+' recovery drafts for this project?'}</p>
+      <p>Your saved project and current edits will be kept.</p>
+      <div class="dialog-actions">
+        <button disabled={recoveryAction} onclick={()=>{discardDrafts=[];recoveryError='';}}>Cancel</button>
+        <button disabled={recoveryAction} onclick={discardRecoveryDrafts}>{discardDrafts.length===1?'Discard draft':'Discard all drafts'}</button>
+      </div>
+    {:else}
+      {#if recoverable.length}
+        <p>These drafts are stored on this device. Restore one to review it before saving.</p>
+        {#each recoverable as draft (draft.session)}
+          <div class="recovery-draft-row">
+            <time datetime={new Date(draft.updated).toISOString()}>{new Date(draft.updated).toLocaleString()}</time>
+            <button disabled={recoveryAction || dirty || !canSaveProject} onclick={()=>recover(draft)}>Restore draft</button>
+            <button disabled={recoveryAction} onclick={()=>{discardDrafts=[draft];recoveryError='';}}>Discard…</button>
+          </div>
+        {/each}
+        {#if dirty}<p>Save your current changes before restoring a draft.</p>{/if}
+      {:else}<p>No local recovery drafts for this project.</p>{/if}
+      <div class="dialog-actions">
+        {#if recoverable.length>1}<button disabled={recoveryAction} onclick={()=>{discardDrafts=recoverable;recoveryError='';}}>Discard all…</button>{/if}
+        <button disabled={recoveryAction} onclick={()=>recoveryDialog.close()}>Close</button>
+      </div>
+    {/if}
+    {#if recoveryError}<p role="alert">{recoveryError}</p>{/if}
   </dialog>
   <dialog bind:this={unsavedDialog} aria-labelledby="unsaved-dialog-title" oncancel={event=>{event.preventDefault();finishUnsaved('cancel');}}>
     <h2 id="unsaved-dialog-title">Save changes before {unsavedLabels[unsavedAction].action}?</h2>

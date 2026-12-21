@@ -133,11 +133,17 @@ function completed(tx:IDBTransaction){
     tx.onabort=()=>reject(tx.error??Error('Recovery transaction aborted.'));
   });
 }
-export async function removeDraft(key:string,session:string){
+export function removeDraft(key:string,session:string){
+  return removeDrafts(key,[session]);
+}
+
+export async function removeDrafts(key:string,sessions:string[]){
   const db=await database();
   const tx=db.transaction(['drafts','geometry','headers'],'readwrite');
-  tx.objectStore('headers').delete([key,session]);
-  tx.objectStore('drafts').delete([key,session]);
-  tx.objectStore('geometry').delete(sessionRange(key,session));
+  for(const session of sessions){
+    tx.objectStore('headers').delete([key,session]);
+    tx.objectStore('drafts').delete([key,session]);
+    tx.objectStore('geometry').delete(sessionRange(key,session));
+  }
   await completed(tx);
 }
