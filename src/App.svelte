@@ -41,7 +41,7 @@
   import {richNote} from './richNote';
   import {renderMarkdown,looksLikeMarkdown} from './markdown';
   import {toggleStyle,type NoteStyle} from './model';
-  let backgroundPreview=$state<{item:Item;color:string}>();
+  let backgroundPreview=$state.raw<{items:Item[];color:string}>();
   const framePalette=[
     '#4ea0ff','#ff785a','#51c78b','#b785ee','#edc450','#32bdc8',
     '#e66fa8','#9bb24e','#6876dc','#d58d42','#8c664e','#a1aebb',
@@ -288,6 +288,27 @@
   }
   let picked=$derived(board.items.filter(o=>ids.includes(o.id)));
   let active=$derived(picked.length===1?picked[0]:undefined);
+  const imageSelection=$derived(picked.length>1 && picked.every(item=>item.kind==='Image')?picked:[]);
+  function commonValue<T>(items:Item[],read:(item:Item)=>T){
+    const first=read(items[0]);
+    return items.every(item=>Object.is(read(item),first))?{value:first,mixed:false}:{value:undefined,mixed:true};
+  }
+  function updateSelection(items:Item[],update:(item:Item)=>void){
+    if(!editing || items.some(item=>!board.items.includes(item)))return;
+    commit();typingField=null;
+    for(const item of items)update(item);
+    change();
+  }
+  function updateImageDimensions(field:'w'|'h'|'rotation',input:HTMLInputElement,value?:number){
+    if(!input.value.trim() || !Number.isFinite(input.valueAsNumber)){
+      input.value=value===undefined?'':String(value);
+      return;
+    }
+    const next=field==='rotation'?input.valueAsNumber:Math.max(1,input.valueAsNumber);
+    if(next===value){input.value=String(next);return;}
+    input.value=String(next);
+    updateSelection(imageSelection,item=>{item[field]=next;});
+  }
   let liveBox=$state<Box>();
   let box=$derived(liveBox ?? (picked.length?enclosure(picked):undefined));
   let affected=$derived(board.items.filter(o=>ids.includes(o.id) || (o.parent && ids.includes(o.parent))));
@@ -1726,15 +1747,20 @@
   }
   let webTarget=$state(''), linkType=$state('project');
   function chooseLink(span?: {start:number;end:number}) {
-    if(!editing || !active)return;
+    if(!editing || (!active && !imageSelection.length))return;
     draftRange=span && {start:span.start,end:span.end};
-    const existing=span ? active.textLinks?.find(l=>l.start===span.start && l.end===span.end)?.to : objectLink(active);
+    const existing=active?(span?active.textLinks?.find(l=>l.start===span.start && l.end===span.end)?.to:objectLink(active)):undefined;
     webTarget=existing?.url??'';linkType=webTarget?'web':'project';
     targetPage=existing?.pageId || current;targetItem=existing?.itemId ?? '';
     ask('Internal link');
   }
   function storeLink(to?:Destination) {
-    if(!editing || !active)return;
+    if(!editing)return;
+    if(!active){
+      if(!imageSelection.length || (to?.pageId===current && imageSelection.some(image=>image.id===to.itemId)))return;
+      updateSelection(imageSelection,item=>{item.link=to;});
+      dialog.close();return;
+    }
     if(draftRange){
       const {start,end}=draftRange;
       if(active.markdown && to){
@@ -3162,38 +3188,45 @@
   <div class="background-options" {id} popover="auto">{@render colorControls(color,disabled,apply,reset,preview)}</div>
 {/snippet}
 
-{#snippet backgroundPicker(object:Item, pickerId:string, contextual=false)}
-  {@const field=object.kind==='Frame'?'frameBackground':'backgroundColor'}
-  {@const color=object.kind==='Frame'?frameColorFor(object):object.backgroundColor??'#808080'}
+{#snippet backgroundPicker(items:Item[], pickerId:string, contextual=false)}
+  {@const field=items[0].kind==='Frame'?'frameBackground':'backgroundColor'}
+  {@const common=commonValue(items,item=>item[field]?.toLowerCase())}
+  {@const color=common.value??(field==='frameBackground'?frameColorFor(items[0]):'#808080')}
   {@const owner=project}
+  {@const eligible=()=>owner===project && items.every(item=>picked.includes(item))}
   {@const update=(value?:string)=>{
-    if(owner!==project || !editing || !board.items.some(item=>item.id===object.id))return;
     backgroundPreview=undefined;
-    if(value) object[field]=value;else delete object[field];
-    change();
+    if(!eligible() || items.every(item=>item[field]===value))return;
+    updateSelection(items,item=>{if(value)item[field]=value;else delete item[field];});
   }}
-  {@const swatch=backgroundPreview?.item===object?backgroundPreview.color:color}
+  {@const pendingColor=backgroundPreview?.items.includes(items[0])?backgroundPreview.color:undefined}
+  {@const swatch=pendingColor??(common.mixed?undefined:color)}
   {@const preview=(value?:string)=>{
-    if(value)backgroundPreview={item:object,color:value};
-    else if(backgroundPreview?.item===object)backgroundPreview=undefined;
+    if(value && eligible())backgroundPreview={items,color:value};
+    else if(backgroundPreview?.items===items)backgroundPreview=undefined;
   }}
   {#if contextual}
-    <ContextFlyout label="Background color" {swatch} disabled={!editing}>
+    <ContextFlyout label={common.mixed?'Background color (mixed)':'Background color'} {swatch} disabled={!editing}>
       <div class="context-color-controls">{@render colorControls(color,!editing,update,()=>update(),preview)}</div>
     </ContextFlyout>
   {:else}
-  <div class="background-picker">
-    <button type="button" class="background-trigger" popovertarget={pickerId} onclick={event=>positionColorPopup(event,pickerId)}>
-      <span class="background-sample" style:--swatch={swatch} aria-hidden="true"></span>Background color
-    </button>
-    {@render colorPopup(pickerId,color,!editing,update,()=>update(),preview)}
-  </div>
+    <div class="background-picker">
+      <button type="button" class="background-trigger" popovertarget={pickerId} onclick={event=>positionColorPopup(event,pickerId)}>
+        <span class="background-sample" class:mixed-swatch={common.mixed && !pendingColor} style:--swatch={swatch} aria-hidden="true"></span>
+        Background color{#if common.mixed} <small>Mixed</small>{/if}
+      </button>
+      {@render colorPopup(pickerId,color,!editing,update,()=>update(),preview)}
+    </div>
   {/if}
 {/snippet}
 
-{#snippet imageTitle(image:Item)}
-  <label class="check image-title"><input type="checkbox" disabled={!editing} checked={image.showTitle!==false}
-    onchange={e=>{image.showTitle=e.currentTarget.checked;change();}}/> Show title</label>
+{#snippet imageTitle(images:Item[])}
+  {@const common=commonValue(images,image=>image.showTitle!==false)}
+  <label class="check image-title"><input type="checkbox" disabled={!editing} checked={common.value===true}
+    indeterminate={common.mixed} onchange={e=>{
+      const show=e.currentTarget.checked;
+      updateSelection(images,image=>{image.showTitle=show;});
+    }}/> Show title</label>
 {/snippet}
 {#snippet objectTagFields()}
     <fieldset disabled={!editing}>
@@ -3471,7 +3504,7 @@
         {#each visible as o (o.id)}
           {@const destination=objectLink(o)}
           {@const linkImage=o.kind==='Page link' && destination?pageImages.get(destination.pageId):undefined}
-          {@const preview=backgroundPreview?.item===o?backgroundPreview.color:undefined}
+          {@const preview=backgroundPreview?.items.includes(o)?backgroundPreview.color:undefined}
           {@const headerColor=o.kind==='Frame'?(preview??frameColorFor(o)):(preview??o.backgroundColor)}
           {@const media=o.attachment && mediaKind(o.attachment)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -3622,8 +3655,8 @@
     {:else if !folderIndex && active}<h2>{active.kind}</h2>
       <section class="inspector-section"><h3>Properties</h3><fieldset disabled={!editing}>
       <label>Title<input bind:value={active.name} oninput={change}/></label>
-      {#if active.kind==='Image'}{@render imageTitle(active)}{/if}
-      {@render backgroundPicker(active,'inspector-background')}
+      {#if active.kind==='Image'}{@render imageTitle([active])}{/if}
+      {@render backgroundPicker([active],'inspector-background')}
       <details class="object-departments"><summary>Tags</summary>{@render objectTagFields()}</details>
       {#if active.kind==='Note'}<label>Text<textarea value={active.body}
         onbeforeinput={e=>beforeStart=e.currentTarget.selectionStart}
@@ -3648,6 +3681,38 @@
       {:else if active.kind==='Note' && isTauri()}<section class="inspector-section inspector-file"><h3>File</h3><div class="attachment-actions">
         <button disabled={!editing || !!copyingItem || busy} onclick={()=>changeNoteFile(active!,false)}>Create project file</button>
       </div></section>{/if}
+    {:else if !folderIndex && imageSelection.length}
+      {@const title=commonValue(imageSelection,item=>item.name)}
+      {@const angle=commonValue(imageSelection,item=>(item.rotation??0)%360)}
+      <h2>{imageSelection.length} images</h2>
+      <section class="inspector-section"><h3>Properties</h3>
+        <fieldset disabled={!editing}>
+          <label>Title<input value={title.value??''} placeholder={title.mixed?'Mixed':undefined} onchange={event=>{
+            const name=event.currentTarget.value;
+            if(name!==title.value && (!title.mixed || name.trim()))updateSelection(imageSelection,item=>{item.name=name;});
+          }}/></label>
+          {@render imageTitle(imageSelection)}
+          {@render backgroundPicker(imageSelection,'inspector-background')}
+          <details class="object-departments"><summary>Tags</summary>{@render objectTagFields()}</details>
+          <div class="dimensions">
+            {#each ['w','h'] as field}
+              {@const key=field as 'w'|'h'}
+              {@const dimension=commonValue(imageSelection,item=>item[key])}
+              <label>{key==='w'?'Width':'Height'}<input type="number" min="1" step="any"
+                value={dimension.value} placeholder={dimension.mixed?'Mixed':undefined}
+                onchange={event=>updateImageDimensions(key,event.currentTarget,dimension.value)}/></label>
+            {/each}
+          </div>
+          <label>Rotation (°)<input type="number" step="any" value={angle.value} placeholder={angle.mixed?'Mixed':undefined}
+            onchange={event=>updateImageDimensions('rotation',event.currentTarget,angle.value)}/></label>
+          <div class="attachment-actions">
+            <button onclick={()=>chooseLink()}>Link images…</button>
+            {#if imageSelection.some(item=>item.imageCrop)}
+              <button onclick={()=>updateSelection(imageSelection,item=>{delete item.imageCrop;})}>Reset crops</button>
+            {/if}
+          </div>
+        </fieldset>
+      </section>
     {:else if !folderIndex && picked.length>1}
       <h2>{picked.length} objects</h2><p>Move the selection or drag a handle to transform it.</p>
     {:else}
@@ -3718,14 +3783,19 @@
         {/if}
         <button onclick={()=>{fit();menu=undefined;}}>Focus selection</button>
         <hr/>
-        {#if active?.kind==='Image'}{@render imageTitle(active)}{/if}
-        {#if menu.item}{@render backgroundPicker(menu.item,'context-background',true)}{/if}
-        {#if menu.item?.kind==='Image'}
+        {#if imageSelection.length}
+          {@render imageTitle(imageSelection)}
+          {@render backgroundPicker(imageSelection,'context-background',true)}
+        {:else}
+          {#if active?.kind==='Image'}{@render imageTitle([active])}{/if}
+          {#if menu.item}{@render backgroundPicker([menu.item],'context-background',true)}{/if}
+        {/if}
+        {#if active?.kind==='Image' && menu.item}
           {@const image=menu.item}
           <button disabled={!editing} onclick={()=>chooseCoverPage(image)}>Set as page image…</button>
         {/if}
         <ContextFlyout label="Tags" disabled={!editing}><div class="object-departments">{@render objectTagFields()}</div></ContextFlyout>
-        {#if picked.length===1}<button disabled={!editing} onclick={()=>{menu=undefined;chooseLink();}}>Link object…</button>{/if}
+        {#if active || imageSelection.length}<button disabled={!editing} onclick={()=>{menu=undefined;chooseLink();}}>{active?'Link object…':'Link images…'}</button>{/if}
         <hr/>
         {#if picked.length>1}
           <ContextFlyout label="Arrange" disabled={!editing}>
@@ -3936,16 +4006,16 @@
           </footer>
         {/if}
       </section>
-    {:else if dialogType==='Internal link' && active}
+    {:else if dialogType==='Internal link' && (active || imageSelection.length)}
     <form onsubmit={e=>{e.preventDefault();if(linkType==='web'){const url=webAddress(webTarget);if(url)storeLink({pageId:'',url:url.href});}else storeLink(targetItem?{pageId:targetPage,itemId:targetItem}:{pageId:targetPage});}}>
-      <p>{draftRange ? '“'+active.body.slice(draftRange.start,draftRange.end)+'”' : active.name}</p>
+      <p>{active?(draftRange?'“'+active.body.slice(draftRange.start,draftRange.end)+'”':active.name):imageSelection.length+' images'}</p>
       {#if draftRange}<label>Link to<select bind:value={linkType}><option value="project">Page or object</option><option value="web">Website</option></select></label>{/if}
       {#if linkType==='web'}<label>Web address<input type="url" bind:value={webTarget} placeholder="https://"/></label>{:else}
       <label>Page<select bind:value={targetPage} onchange={()=>targetItem=''}>{#each project.pages as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
-      <label>Destination<select bind:value={targetItem}><option value="">Entire page</option>{#each choices as o}<option value={o.id}>{o.name} · {o.kind}</option>{/each}</select></label>
+      <label>Destination<select bind:value={targetItem}><option value="">Entire page</option>{#each choices as o}{#if targetPage!==current || !imageSelection.includes(o)}<option value={o.id}>{o.name} · {o.kind}</option>{/if}{/each}</select></label>
       {/if}
       <div class="dialog-actions">
-        {#if draftRange ? active.textLinks?.some(l=>l.start<draftRange!.end && l.end>draftRange!.start) : objectLink(active)}
+        {#if active?(draftRange?active.textLinks?.some(l=>l.start<draftRange!.end && l.end>draftRange!.start):objectLink(active)):imageSelection.some(objectLink)}
           <button type="button" onclick={()=>storeLink()}>Remove link</button>
         {/if}
         <button type="button" onclick={()=>dialog.close()}>Cancel</button>

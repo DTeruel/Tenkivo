@@ -257,6 +257,7 @@ dialog.comments-dialog { box-sizing:border-box; width:min(320px,94vw); min-width
 .archived-label { margin-left:auto; flex:none; border:1px solid var(--line); border-radius:4px; padding:1px 4px; font-size:10px; }
 .background-picker { margin-bottom:15px; }
 .background-trigger { display:flex; align-items:center; gap:7px; padding:6px 8px; width:100%; font-size:13px; }
+.background-sample.mixed-swatch { background:repeating-linear-gradient(135deg,var(--line) 0 3px,var(--panel) 3px 6px); }
 .background-trigger::after { content:'›'; margin-left:auto; }
 .background-sample { width:14px; height:14px; border:1px solid var(--line); border-radius:3px; background:var(--swatch); }
 .background-options { inset:auto; margin:0; width:min(210px,calc(100vw - 16px)); padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); box-shadow:0 8px 24px #0003; }
