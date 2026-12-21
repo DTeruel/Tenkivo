@@ -17,8 +17,10 @@
   }=$props();
   let dialog:HTMLDialogElement, printRoot:HTMLDivElement;
   let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
+  let includeSubpages=$state(false);
+  const hasSubpages=$derived(!!single && project.pages.some(page=>page.parentId===single));
   let cursor=$state(0),error=$state(''),busy=$state(false),images=$state<Record<string,string>>({}),loading=$state(false),generation=0;
-  const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,filtered?filters:[],tile):[],error:''};}
+  const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,filtered?filters:[],tile,includeSubpages):[],error:''};}
     catch(e){return {sheets:[] as Sheet[],error:String(e)};}});
   const sheets=$derived(plan.sheets);
   const links=$derived.by(()=>{
@@ -31,27 +33,33 @@
   });
   function sheetFor(d:Destination){if(d.url)return webAddress(d.url)?.href;const index=sheets.findIndex(s=>s.page?.id===d.pageId && (!d.itemId || s.items.some(o=>o.id===d.itemId)));return index<0?undefined:'#pdf-sheet-'+index;}
   export function show(p?:Page){
-    single=p?.id??'';cursor=0;mode='pdf';tile=false;filtered=false;error='';shown=true;dialog.showModal();void loadImages();
+    single=p?.id??'';includeSubpages=false;cursor=0;mode='pdf';tile=false;filtered=false;error='';shown=true;dialog.showModal();void loadImages();
   }
   async function loadImages(){
     const token=++generation;loading=true;images={};
     const sources:Record<string,string>={};
-    for(const p of project.pages){
-      if(single && p.id!==single)continue;
-      for(const o of p.items){
-        if(token!==generation)return;
-        if(o.kind==='Image' && o.attachment){
-          const key=JSON.stringify(o.attachment);
-          if(!(key in sources))try{sources[key]=await invoke<string>('attachment_image',{project:path,attachment:await materializeAttachment({...o.attachment},repo)});}catch{sources[key]='';}
-        }
+    const items=new Set(sheets.flatMap(sheet=>sheet.items));
+    for(const o of items){
+      if(token!==generation)return;
+      if(o.kind==='Image' && o.attachment){
+        const key=JSON.stringify(o.attachment);
+        if(!(key in sources))try{sources[key]=await invoke<string>('attachment_image',{project:path,attachment:await materializeAttachment({...o.attachment},repo)});}catch{sources[key]='';}
       }
     }
     if(token===generation){images=sources;loading=false;}
   }
   function close(){generation++;shown=false;printing=false;images={};dialog.close();}
+  async function refreshPreview(){
+    const token=++generation;
+    cursor=0;error='';loading=true;
+    await tick();
+    if(token!==generation)return;
+    if(mode==='pdf')await loadImages();
+    else{loading=false;images={};}
+  }
   async function localize(paths:string[]){
     if(busy)return;busy=true;error='';
-    try{await convert(paths);await loadImages();}
+    try{await convert(paths);}
     catch(e){error=String(e);}finally{busy=false;}
   }
   async function run(){
@@ -141,10 +149,13 @@
 </script>
 <dialog class="export-dialog" bind:this={dialog} oncancel={e=>{e.preventDefault();if(!busy)close();}}>
   <h2>{single?'Export page as PDF':'Export project'}</h2>
-  {#if !single}<label>Format<select bind:value={mode} disabled={busy} onchange={()=>{cursor=0;error='';}}><option value="pdf">PDF document</option>{#if isTauri()}<option value="zip">Project archive (.zip)</option>{/if}</select></label>{/if}
+  {#if !single}<label>Format<select bind:value={mode} disabled={busy} onchange={refreshPreview}><option value="pdf">PDF document</option>{#if isTauri()}<option value="zip">Project archive (.zip)</option>{/if}</select></label>{/if}
   {#if mode==='pdf'}
+    {#if hasSubpages}
+      <label class="export-check"><input type="checkbox" bind:checked={includeSubpages} disabled={busy} onchange={refreshPreview}/> Include subpages</label>
+    {/if}
     <label>Page layout<select bind:value={tile} disabled={busy} onchange={()=>cursor=0}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
-    {#if filters.length}<label class="export-check"><input type="checkbox" bind:checked={filtered} onchange={()=>cursor=0}/> Apply active tag filters</label>{/if}
+    {#if filters.length}<label class="export-check"><input type="checkbox" bind:checked={filtered} disabled={busy} onchange={refreshPreview}/> Apply active tag filters</label>{/if}
     {#if sheets[cursor]}<div class="pdf-preview">{@render sheet(sheets[cursor],cursor,false)}</div>
     <div class="preview-nav"><button disabled={cursor===0} onclick={()=>cursor--}>Previous</button><span>{cursor+1} / {sheets.length}</span><button disabled={cursor>=sheets.length-1} onclick={()=>cursor++}>Next</button></div>{/if}
     {#if loading}<p>Loading project images…</p>{/if}

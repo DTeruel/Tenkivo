@@ -3,11 +3,25 @@ import {treeRows,type Project,type Page,type Item} from './model';
 
 export const width=1030, height=590;
 export type Sheet={page?:Page; items:Item[]; x:number;y:number;scale:number;index?:Page[]};
-export function layout(project:Project,single:string,filters:string[],tile:boolean):Sheet[]{
+function pageIdsForExport(rows:ReturnType<typeof treeRows>,rootId:string,includeSubpages:boolean){
+  if(!rootId)return new Set(rows.map(({p})=>p.id));
+  const start=rows.findIndex(({p})=>p.id===rootId);
+  if(start<0)return new Set<string>();
+  const root=rows[start];
+  const selected=new Set([rootId]);
+  if(includeSubpages){
+    for(let i=start+1;i<rows.length && rows[i].depth>root.depth;i++)selected.add(rows[i].p.id);
+  }
+  return selected;
+}
+
+export function layout(project:Project,single:string,filters:string[],tile:boolean,includeSubpages=false):Sheet[]{
   const sheets:Sheet[]=[], pages:Page[]=[], inherited=new Map<string,string[]>();
-  for(const {p} of treeRows(project.pages)){
+  const rows=treeRows(project.pages);
+  const selected=pageIdsForExport(rows,single,includeSubpages);
+  for(const {p} of rows){
     const tags=p.departments??inherited.get(p.parentId??'')??[];inherited.set(p.id,tags);
-    if(single && p.id!==single)continue;
+    if(!selected.has(p.id))continue;
     const match=(ds:string[])=>!filters.length || !ds.length || ds.some(d=>filters.includes(d));
     const items=p.items.filter(o=>match(o.inheritDepartment?tags:o.departments??(o.department?[o.department]:[])));
     if(!single && !items.length && !match(tags))continue;
