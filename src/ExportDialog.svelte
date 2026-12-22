@@ -210,6 +210,7 @@
   {#if !single}<label>Format<select bind:value={mode} disabled={busy} onchange={refreshPreview}><option value="pdf">PDF document</option>{#if isTauri()}<option value="zip">Project archive (.zip)</option>{/if}</select></label>{/if}
   {#if mode==='pdf'}
     <label>Page layout<select bind:value={tile} disabled={busy} onchange={refreshPreview}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
+    <label class="export-check"><input type="checkbox" bind:checked={useAppBackground} disabled={busy}/> Use app background color</label>
     {#if descendants.length}
       <label class="export-check"><input type="checkbox" bind:checked={includeSubpages} disabled={busy} onchange={refreshPreview}/> Include subpages</label>
     {/if}
@@ -233,7 +234,6 @@
         </div>
       </fieldset>
     {/if}
-    <label class="export-check"><input type="checkbox" bind:checked={useAppBackground} disabled={busy}/> Use app background color</label>
     {#if sheets[cursor]}<div class="pdf-preview">{@render sheet(sheets[cursor],cursor,false)}</div>
     <div class="preview-nav"><button disabled={cursor===0} onclick={()=>cursor--}>Previous</button><span>{cursor+1} / {sheets.length}</span><button disabled={cursor>=sheets.length-1} onclick={()=>cursor++}>Next</button></div>{/if}
     {#if loading}<p>Loading project images…</p>{/if}
