@@ -151,10 +151,10 @@
   <h2>{single?'Export page as PDF':'Export project'}</h2>
   {#if !single}<label>Format<select bind:value={mode} disabled={busy} onchange={refreshPreview}><option value="pdf">PDF document</option>{#if isTauri()}<option value="zip">Project archive (.zip)</option>{/if}</select></label>{/if}
   {#if mode==='pdf'}
+    <label>Page layout<select bind:value={tile} disabled={busy} onchange={()=>cursor=0}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
     {#if hasSubpages}
       <label class="export-check"><input type="checkbox" bind:checked={includeSubpages} disabled={busy} onchange={refreshPreview}/> Include subpages</label>
     {/if}
-    <label>Page layout<select bind:value={tile} disabled={busy} onchange={()=>cursor=0}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
     <label class="export-check"><input type="checkbox" bind:checked={useAppBackground} disabled={busy}/> Use app background color</label>
     {#if filters.length}<label class="export-check"><input type="checkbox" bind:checked={filtered} disabled={busy} onchange={refreshPreview}/> Apply active tag filters</label>{/if}
     {#if sheets[cursor]}<div class="pdf-preview">{@render sheet(sheets[cursor],cursor,false)}</div>
