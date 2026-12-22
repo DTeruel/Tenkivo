@@ -4259,4 +4259,4 @@
   }}/>
   <input hidden bind:this={fileInput} type="file" accept=".tkv" onchange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)try{if(!/\.tkv$/i.test(f.name))throw Error('Choose a Tenkivo project file (.tkv).');if(await confirmUnsaved('open'))await openProjectWithProgress(()=>f.text(),'');}catch(err){recordError('Open file',err);status=String(err);if(welcome)welcomeError=status;}}}/>
 </div>
-<ExportDialog repo={onlineProject?.repo} bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} archiveDocument={async()=>JSON.stringify(await compactSaveDocument(shareSnapshot(project),path))} notify={exportNotice}/>
+<ExportDialog {theme} repo={onlineProject?.repo} bind:this={exporter} {project} {path} {filters} {pageTags} convert={convertExternal} ensureSaved={ensureExportSaved} archiveDocument={async()=>JSON.stringify(await compactSaveDocument(shareSnapshot(project),path))} notify={exportNotice}/>

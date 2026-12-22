@@ -32,6 +32,17 @@
 .pdf-foot {position:absolute;left:45px;right:45px;bottom:24px;display:flex;justify-content:space-between;border-top:1px solid #ccc;padding-top:8px}
 .pdf-index a {display:flex;justify-content:space-between;align-items:center;height:34px;border-bottom:1px solid #ddd}
 .pdf-paper a {color:#245490}
+/* Both preview and printed sheets use the same canvas palette. */
+.pdf-paper.use-app-background {
+  background:var(--field);
+  color:var(--ink);
+  --pdf-connection:var(--muted);
+}
+.pdf-paper.use-app-background :is(.pdf-kicker,.pdf-foot) {color:var(--muted)}
+.pdf-paper.use-app-background :is(.pdf-foot,.pdf-index a,.pdf-object) {border-color:var(--line)}
+.pdf-paper.use-app-background a {color:var(--accent)}
+.pdf-paper.use-app-background :is(.pdf-object small,.table-preview) {color:inherit}
+.pdf-paper.use-app-background .pdf-object > strong a {color:inherit}
 .pdf-window {position:relative;overflow:hidden}
 .pdf-world {position:absolute;transform-origin:0 0;isolation:isolate}
 .pdf-object {position:absolute;display:flex;flex-direction:column;overflow:hidden;border:1px solid #aaa;border-radius:8px}

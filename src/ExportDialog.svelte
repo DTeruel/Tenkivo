@@ -12,12 +12,12 @@
   import {save} from './diagnostics.svelte';
   import {frameHeaderText,defaultCatalog,textParts,webAddress,type Page,type Project,type Destination} from './model';
   import {layout,width,height,type Sheet} from './print-layout';
-  let {project,path,repo,filters,pageTags,convert,ensureSaved,archiveDocument,notify}:{
-    project:Project;path:string;repo?:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;archiveDocument:()=>Promise<string>;notify:(message:string,destination?:string)=>void
+  let {project,path,repo,theme,filters,pageTags,convert,ensureSaved,archiveDocument,notify}:{
+    project:Project;path:string;repo?:string;theme:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;archiveDocument:()=>Promise<string>;notify:(message:string,destination?:string)=>void
   }=$props();
   let dialog:HTMLDialogElement, printRoot:HTMLDivElement;
   let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
-  let includeSubpages=$state(false);
+  let includeSubpages=$state(false),useAppBackground=$state(false);
   const hasSubpages=$derived(!!single && project.pages.some(page=>page.parentId===single));
   let cursor=$state(0),error=$state(''),busy=$state(false),images=$state<Record<string,string>>({}),loading=$state(false),generation=0;
   const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,filtered?filters:[],tile,includeSubpages):[],error:''};}
@@ -33,7 +33,7 @@
   });
   function sheetFor(d:Destination){if(d.url)return webAddress(d.url)?.href;const index=sheets.findIndex(s=>s.page?.id===d.pageId && (!d.itemId || s.items.some(o=>o.id===d.itemId)));return index<0?undefined:'#pdf-sheet-'+index;}
   export function show(p?:Page){
-    single=p?.id??'';includeSubpages=false;cursor=0;mode='pdf';tile=false;filtered=false;error='';shown=true;dialog.showModal();void loadImages();
+    single=p?.id??'';includeSubpages=false;useAppBackground=false;cursor=0;mode='pdf';tile=false;filtered=false;error='';shown=true;dialog.showModal();void loadImages();
   }
   async function loadImages(){
     const token=++generation;loading=true;images={};
@@ -93,7 +93,7 @@
 <svelte:window onafterprint={()=>{printing=false;}}/>
 
 {#snippet sheet(s:Sheet,n:number,print:boolean)}
-  <section class="pdf-paper" id={print?'pdf-sheet-'+n:undefined}>
+  <section class="pdf-paper" class:use-app-background={useAppBackground} data-theme={theme} id={print?'pdf-sheet-'+n:undefined}>
     <div class="pdf-kicker">{project.name}</div>
     <h1>{s.page?.name??'Contents'}</h1>
     {#if s.index}
@@ -102,11 +102,11 @@
       <div class="pdf-window" style:width={width+'px'} style:height={height+'px'}>
         <div class="pdf-world" style:transform={'scale('+s.scale+') translate('+(-s.x)+'px,'+(-s.y)+'px)'}>
           <svg class="pdf-connections" width="1" height="1" aria-hidden="true">
-            <defs><marker id={'pdf-arrow-'+n+'-'+print} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#485d77"/></marker></defs>
+            <defs><marker id={'pdf-arrow-'+n+'-'+print} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--pdf-connection, #485d77)"/></marker></defs>
             {#each s.page?.connections??[] as edge}
               {@const from=s.items.find(o=>o.id===edge.from.objectId)}
               {@const to=s.items.find(o=>o.id===edge.to.objectId)}
-              {#if from && to}<path d={connectionPath(portPosition(from,edge.from.side),portPosition(to,edge.to.side))} fill="none" stroke="#485d77" stroke-width="2" marker-end={'url(#pdf-arrow-'+n+'-'+print+')'}/>{/if}
+              {#if from && to}<path d={connectionPath(portPosition(from,edge.from.side),portPosition(to,edge.to.side))} fill="none" stroke="var(--pdf-connection, #485d77)" stroke-width="2" marker-end={'url(#pdf-arrow-'+n+'-'+print+')'}/>{/if}
             {/each}
           </svg>
           {#each s.items as o}
@@ -155,6 +155,7 @@
       <label class="export-check"><input type="checkbox" bind:checked={includeSubpages} disabled={busy} onchange={refreshPreview}/> Include subpages</label>
     {/if}
     <label>Page layout<select bind:value={tile} disabled={busy} onchange={()=>cursor=0}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
+    <label class="export-check"><input type="checkbox" bind:checked={useAppBackground} disabled={busy}/> Use app background color</label>
     {#if filters.length}<label class="export-check"><input type="checkbox" bind:checked={filtered} disabled={busy} onchange={refreshPreview}/> Apply active tag filters</label>{/if}
     {#if sheets[cursor]}<div class="pdf-preview">{@render sheet(sheets[cursor],cursor,false)}</div>
     <div class="preview-nav"><button disabled={cursor===0} onclick={()=>cursor--}>Previous</button><span>{cursor+1} / {sheets.length}</span><button disabled={cursor>=sheets.length-1} onclick={()=>cursor++}>Next</button></div>{/if}
