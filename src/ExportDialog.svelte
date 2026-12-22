@@ -12,16 +12,20 @@
   import {isTauri} from '@tauri-apps/api/core';
   import {save} from './diagnostics.svelte';
   import {frameHeaderText,defaultCatalog,textParts,webAddress,type Page,type Project,type Destination} from './model';
-  import {layout,width,height,type Sheet} from './print-layout';
-  let {project,path,repo,theme,filters,pageTags,convert,ensureSaved,archiveDocument,notify}:{
-    project:Project;path:string;repo?:string;theme:string;filters:string[];pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;archiveDocument:()=>Promise<string>;notify:(message:string,destination?:string)=>void
+  import {layout,subpageRows,width,height,type Sheet} from './print-layout';
+  let {project,path,repo,theme,pageTags,convert,ensureSaved,archiveDocument,notify}:{
+    project:Project;path:string;repo?:string;theme:string;pageTags:Map<string,string[]>;convert:(paths:string[])=>Promise<void>;ensureSaved:()=>Promise<boolean>;archiveDocument:()=>Promise<string>;notify:(message:string,destination?:string)=>void
   }=$props();
   let dialog:HTMLDialogElement, printRoot:HTMLDivElement;
-  let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false),filtered=$state(false);
+  let printing=$state(false),shown=$state(false),single=$state(''),mode=$state('pdf'),tile=$state(false);
   let includeSubpages=$state(false),useAppBackground=$state(false);
-  const hasSubpages=$derived(!!single && project.pages.some(page=>page.parentId===single));
+  let excludedSubpages=$state.raw(new Set<string>());
+  const descendants=$derived(single?subpageRows(project.pages,single):[]);
+  const selectedSubpages=$derived(new Set(includeSubpages
+    ? descendants.filter(({p})=>!excludedSubpages.has(p.id)).map(({p})=>p.id)
+    : []));
   let cursor=$state(0),error=$state(''),busy=$state(false),images=$state<Record<string,string>>({}),loading=$state(false),generation=0;
-  const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,filtered?filters:[],tile,includeSubpages):[],error:''};}
+  const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,tile,selectedSubpages):[],error:''};}
     catch(e){return {sheets:[] as Sheet[],error:String(e)};}});
   const sheets=$derived(plan.sheets);
   let imageLoad:AbortController|undefined;
@@ -41,7 +45,7 @@
   });
   function sheetFor(d:Destination){if(d.url)return webAddress(d.url)?.href;const index=sheets.findIndex(s=>s.page?.id===d.pageId && (!d.itemId || s.items.some(o=>o.id===d.itemId)));return index<0?undefined:'#pdf-sheet-'+index;}
   export function show(p?:Page){
-    single=p?.id??'';includeSubpages=false;useAppBackground=false;cursor=0;mode='pdf';tile=false;filtered=false;error='';shown=true;dialog.showModal();void loadImages();
+    single=p?.id??'';includeSubpages=false;excludedSubpages=new Set();useAppBackground=false;cursor=0;mode='pdf';tile=false;error='';shown=true;dialog.showModal();void loadImages();
   }
   function imageKey(item:Sheet['items'][number]){
     return item.source??(item.attachment?JSON.stringify(item.attachment):'');
@@ -93,6 +97,17 @@
     if(token!==generation)return;
     if(mode==='pdf')await loadImages();
     else{loading=false;clearImages();}
+  }
+  function selectSubpage(id:string,selected:boolean){
+    const excluded=new Set(excludedSubpages);
+    if(selected)excluded.delete(id);
+    else excluded.add(id);
+    excludedSubpages=excluded;
+    void refreshPreview();
+  }
+  function selectAllSubpages(selected:boolean){
+    excludedSubpages=new Set(selected?[]:descendants.map(({p})=>p.id));
+    void refreshPreview();
   }
   async function localize(paths:string[]){
     if(busy)return;busy=true;error='';
@@ -195,11 +210,30 @@
   {#if !single}<label>Format<select bind:value={mode} disabled={busy} onchange={refreshPreview}><option value="pdf">PDF document</option>{#if isTauri()}<option value="zip">Project archive (.zip)</option>{/if}</select></label>{/if}
   {#if mode==='pdf'}
     <label>Page layout<select bind:value={tile} disabled={busy} onchange={refreshPreview}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
-    {#if hasSubpages}
+    {#if descendants.length}
       <label class="export-check"><input type="checkbox" bind:checked={includeSubpages} disabled={busy} onchange={refreshPreview}/> Include subpages</label>
     {/if}
+    {#if includeSubpages && descendants.length}
+      <fieldset class="export-subpages" disabled={busy}>
+        <legend>Subpages to export</legend>
+        <label class="export-check export-subpages-all">
+          <input type="checkbox" checked={selectedSubpages.size===descendants.length}
+            indeterminate={selectedSubpages.size>0 && selectedSubpages.size<descendants.length}
+            onchange={event=>selectAllSubpages(event.currentTarget.checked)}/>
+          Select all <small>{selectedSubpages.size} / {descendants.length}</small>
+        </label>
+        <div class="export-subpages-list">
+          {#each descendants as {p,depth} (p.id)}
+            <label class="export-check" style:padding-inline-start={Math.min(depth,8)*14+'px'}>
+              <input type="checkbox" checked={selectedSubpages.has(p.id)}
+                onchange={event=>selectSubpage(p.id,event.currentTarget.checked)}/>
+              <span>{p.name}</span>{#if p.folder}<small>Folder</small>{/if}
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+    {/if}
     <label class="export-check"><input type="checkbox" bind:checked={useAppBackground} disabled={busy}/> Use app background color</label>
-    {#if filters.length}<label class="export-check"><input type="checkbox" bind:checked={filtered} disabled={busy} onchange={refreshPreview}/> Apply active tag filters</label>{/if}
     {#if sheets[cursor]}<div class="pdf-preview">{@render sheet(sheets[cursor],cursor,false)}</div>
     <div class="preview-nav"><button disabled={cursor===0} onclick={()=>cursor--}>Previous</button><span>{cursor+1} / {sheets.length}</span><button disabled={cursor>=sheets.length-1} onclick={()=>cursor++}>Next</button></div>{/if}
     {#if loading}<p>Loading project images…</p>{/if}
