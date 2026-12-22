@@ -5,6 +5,7 @@
   import TablePreview from './TablePreview.svelte';
   import DrawingStroke from "./DrawingStroke.svelte";
   import CanvasImage from './CanvasImage.svelte';
+  import {queuePreview} from './imagePreview';
   import './export.css';
   import {tick} from 'svelte';
   import {invoke} from './diagnostics.svelte';
@@ -23,6 +24,13 @@
   const plan=$derived.by(()=>{try{return {sheets:shown && mode==='pdf'?layout(project,single,filtered?filters:[],tile,includeSubpages):[],error:''};}
     catch(e){return {sheets:[] as Sheet[],error:String(e)};}});
   const sheets=$derived(plan.sheets);
+  let imageLoad:AbortController|undefined;
+  const imageUrls=new Set<string>();
+  function clearImages(){
+    imageLoad?.abort();
+    for(const url of imageUrls)URL.revokeObjectURL(url);
+    imageUrls.clear();images={};
+  }
   const links=$derived.by(()=>{
     const files=new Map<string,Set<string>>();
     for(const page of [...project.pages,...project.trash??[],...(project.pageHistory??[]).map(v=>v.page)])for(const o of page.items){
@@ -35,27 +43,56 @@
   export function show(p?:Page){
     single=p?.id??'';includeSubpages=false;useAppBackground=false;cursor=0;mode='pdf';tile=false;filtered=false;error='';shown=true;dialog.showModal();void loadImages();
   }
+  function imageKey(item:Sheet['items'][number]){
+    return item.source??(item.attachment?JSON.stringify(item.attachment):'');
+  }
   async function loadImages(){
-    const token=++generation;loading=true;images={};
+    const token=++generation;
+    clearImages();
+    const controller=new AbortController();
+    imageLoad=controller;
+    loading=true;
     const sources:Record<string,string>={};
-    const items=new Set(sheets.flatMap(sheet=>sheet.items));
-    for(const o of items){
-      if(token!==generation)return;
-      if(o.kind==='Image' && o.attachment){
-        const key=JSON.stringify(o.attachment);
-        if(!(key in sources))try{sources[key]=await invoke<string>('attachment_image',{project:path,attachment:await materializeAttachment({...o.attachment},repo)});}catch{sources[key]='';}
+    const requests=new Map<string,{item:Sheet['items'][number];edge:number}>();
+    for(const sheet of sheets){
+      for(const item of sheet.items){
+        if(item.kind!=='Image')continue;
+        const key=imageKey(item);
+        if(!key)continue;
+        // Limit originals to the resolution their placement on A4 can use.
+        const width=item.w/(item.imageCrop?.width??1);
+        const height=item.h/(item.imageCrop?.height??1);
+        const edge=Math.max(128,Math.min(3072,Math.ceil(Math.max(width,height)*sheet.scale*3)));
+        if(edge>(requests.get(key)?.edge??0))requests.set(key,{item,edge});
       }
+    }
+    for(const [key,{item,edge}] of requests){
+      if(controller.signal.aborted || token!==generation)return;
+      try{
+        const result=await queuePreview(async()=>{
+          if(item.source)return item.source;
+          const attachment=await materializeAttachment({...item.attachment!},repo);
+          if(controller.signal.aborted)return '';
+          return invoke<string>('attachment_image',{project:path,attachment});
+        },edge,controller.signal);
+        if(controller.signal.aborted || token!==generation)return;
+        if(result instanceof Blob){
+          const url=URL.createObjectURL(result);
+          imageUrls.add(url);
+          sources[key]=url;
+        }else sources[key]=result??'';
+      }catch{sources[key]='';}
     }
     if(token===generation){images=sources;loading=false;}
   }
-  function close(){generation++;shown=false;printing=false;images={};dialog.close();}
+  function close(){generation++;shown=false;printing=false;clearImages();dialog.close();}
   async function refreshPreview(){
     const token=++generation;
     cursor=0;error='';loading=true;
     await tick();
     if(token!==generation)return;
     if(mode==='pdf')await loadImages();
-    else{loading=false;images={};}
+    else{loading=false;clearImages();}
   }
   async function localize(paths:string[]){
     if(busy)return;busy=true;error='';
@@ -77,8 +114,13 @@
         const destination=windows?await save({defaultPath:name+'.pdf',filters:[{name:'PDF document',extensions:['pdf']}]}):'';
         if(destination===null)return;
         printing=true;
-        await tick();await document.fonts.ready;
-        for(const image of printRoot.querySelectorAll('img'))await image.decode().catch(()=>{});
+        // Image components and text fitting need a final layout before native pagination.
+        await tick();
+        await document.fonts.ready;
+        const decoded=await Promise.allSettled([...printRoot.querySelectorAll('img')].map(image=>image.decode()));
+        if(decoded.some(result=>result.status==='rejected'))throw Error('One or more images could not be decoded for the PDF.');
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+        await tick();
         if(windows){
           await invoke('export_pdf',{destination});
           notify('PDF exported',destination);close();return;
@@ -100,8 +142,8 @@
       <div class="pdf-index">{#each s.index as p}<a href={sheetFor({pageId:p.id})}><span>{p.name}</span><span>{sheets.findIndex(v=>v.page===p)+1}</span></a>{/each}</div>
     {:else}
       <div class="pdf-window" style:width={width+'px'} style:height={height+'px'}>
-        <div class="pdf-world" style:transform={'scale('+s.scale+') translate('+(-s.x)+'px,'+(-s.y)+'px)'}>
-          <svg class="pdf-connections" width="1" height="1" aria-hidden="true">
+        <div class="pdf-world" style:zoom={s.scale} style:width={width/s.scale+'px'} style:height={height/s.scale+'px'}>
+          <svg class="pdf-connections" width={width/s.scale} height={height/s.scale} viewBox={s.x+' '+s.y+' '+width/s.scale+' '+height/s.scale} aria-hidden="true">
             <defs><marker id={'pdf-arrow-'+n+'-'+print} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--pdf-connection, #485d77)"/></marker></defs>
             {#each s.page?.connections??[] as edge}
               {@const from=s.items.find(o=>o.id===edge.from.objectId)}
@@ -113,10 +155,10 @@
             {@const tags=o.inheritDepartment?(pageTags.get(s.page?.id??'')??[]):o.departments??[o.department]}
             {@const tagEntries=tags.flatMap(id=>(project.catalog??defaultCatalog).filter(tag=>tag.id===id))}
             {@const headerColor=o.kind==='Frame'?(o.frameBackground??'#808080'):o.backgroundColor}
-            {@const src=o.source??(o.attachment?images[JSON.stringify(o.attachment)]:undefined)}
+            {@const src=o.kind==='Image'?images[imageKey(o)]:undefined}
             {@const dest=o.link??(o.target?{pageId:o.target}:undefined)}
             {@const cover=o.kind==='Page link'?project.pages.find(page=>page.id===dest?.pageId)?.coverImage:undefined}
-            <div class="pdf-object" class:drawing-object={!!o.drawing} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} style:left={o.x+'px'} style:top={o.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'}  style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} style:transform={'rotate('+(o.rotation??0)+'deg)'}>
+            <div class="pdf-object" class:drawing-object={!!o.drawing} class:image-mat={o.kind==='Image' && o.showTitle===false && !!headerColor} class:frame={o.kind==='Frame'} style:left={o.x-s.x+'px'} style:top={o.y-s.y+'px'} style:width={o.w+'px'} style:height={o.h+'px'}  style:--card-color={headerColor} style:--card-text={headerColor && frameHeaderText(headerColor)} style:transform={'rotate('+(o.rotation??0)+'deg)'}>
               {#if o.kind==='Image' && src}<CanvasImage printing {src} name={o.name} crop={o.imageCrop}/>{/if}
               {#if o.drawing}<DrawingStroke drawing={o.drawing}/>
               {:else if o.kind==='Image' && o.showTitle===false}
@@ -129,7 +171,8 @@
               {:else if o.kind==='Note'}<div class="pdf-text" use:fitNote={{active:!!o.autoFit,size:o.size}} style:font-size={o.size+'px'}>{#each textParts(o) as part}<span style={part.css}>{#if part.to && sheetFor(part.to)}<a href={sheetFor(part.to)}>{part.text}</a>{:else}{part.text}{/if}</span>{/each}</div>
               {:else if o.url}<small>{o.url}</small><small>{o.body}</small>
               {:else if o.kind==='Attachment'}<small>{o.attachment?.folder?'Folder':'File'} · {o.attachment?.path.split(/[\\/]/).at(-1)}</small>
-              {:else if o.kind==='Image' && !src}<small>Image unavailable</small>{/if}
+              {/if}
+              {#if o.kind==='Image' && !src && !loading}<small>Image unavailable</small>{/if}
             </div>
           {/each}
         </div>
@@ -151,7 +194,7 @@
   <h2>{single?'Export page as PDF':'Export project'}</h2>
   {#if !single}<label>Format<select bind:value={mode} disabled={busy} onchange={refreshPreview}><option value="pdf">PDF document</option>{#if isTauri()}<option value="zip">Project archive (.zip)</option>{/if}</select></label>{/if}
   {#if mode==='pdf'}
-    <label>Page layout<select bind:value={tile} disabled={busy} onchange={()=>cursor=0}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
+    <label>Page layout<select bind:value={tile} disabled={busy} onchange={refreshPreview}><option value={false}>Fit canvas on one A4 sheet</option><option value={true}>Tile at original scale across A4 sheets</option></select></label>
     {#if hasSubpages}
       <label class="export-check"><input type="checkbox" bind:checked={includeSubpages} disabled={busy} onchange={refreshPreview}/> Include subpages</label>
     {/if}

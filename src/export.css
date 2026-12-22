@@ -43,8 +43,8 @@
 .pdf-paper.use-app-background a {color:var(--accent)}
 .pdf-paper.use-app-background :is(.pdf-object small,.table-preview) {color:inherit}
 .pdf-paper.use-app-background .pdf-object > strong a {color:inherit}
-.pdf-window {position:relative;overflow:hidden}
-.pdf-world {position:absolute;transform-origin:0 0;isolation:isolate}
+.pdf-window {position:relative;overflow:clip;contain:strict}
+.pdf-world {position:absolute;top:0;left:0;isolation:isolate}
 .pdf-object {position:absolute;display:flex;flex-direction:column;overflow:hidden;border:1px solid #aaa;border-radius:8px}
 .pdf-object.frame {border-style:dashed;z-index:-1}
 .pdf-object strong {padding:8px 12px 5px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
@@ -55,8 +55,8 @@
 @media print {
   html,body,#app {margin:0!important;padding:0!important;height:auto!important;overflow:visible!important;background:white!important}
   .studio,dialog,dialog::backdrop {display:none!important}
-  .print-root {position:static;pointer-events:auto}
-  .pdf-paper {break-after:page;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .print-root {position:static;pointer-events:auto;width:297mm;margin:0;padding:0}
+  .pdf-paper {contain:strict;overflow:clip;break-after:page;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   .pdf-paper:last-child {break-after:auto}
 }
 
